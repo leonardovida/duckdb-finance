@@ -133,7 +133,7 @@ usage and which queries need the extension loaded on the client.
 For development, build from source:
 
 ```sh
-git clone --branch v2.0.0 https://github.com/duckdb/duckdb.git /path/to/duckdb
+git clone --branch v2.0.1 https://github.com/duckdb/duckdb.git /path/to/duckdb
 git clone https://github.com/leonardovida/duckdb-finance.git /path/to/duckdb-finance
 cd /path/to/duckdb-finance
 make debug DUCKDB_ROOT=/path/to/duckdb
