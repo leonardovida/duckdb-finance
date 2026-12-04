@@ -1,6 +1,6 @@
 # DuckDB Finance
 
-> `finance` is a DuckDB community extension with 383 SQL functions for quant finance: returns and risk, options and volatility, fixed income and cash flows, portfolio analytics, technical indicators, market microstructure, calendars, and validation. Every function is named `fin_*`, takes ordinary DuckDB types, runs locally, and is deterministic. It targets DuckDB v2.0.0.
+> `finance` is a DuckDB community extension with 383 SQL functions for quant finance: returns and risk, options and volatility, fixed income and cash flows, portfolio analytics, technical indicators, market microstructure, calendars, and validation. Every function is named `fin_*`, takes ordinary DuckDB types, runs locally, and is deterministic. It targets DuckDB v2.0.1.
 
 Install with `INSTALL finance FROM community; LOAD finance;` and confirm with `SELECT fin_version();`.
 

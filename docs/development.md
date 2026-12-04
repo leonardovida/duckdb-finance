@@ -31,7 +31,7 @@ standard out-of-tree DuckDB extension.
 
 ## Build Requirements
 
-- DuckDB v2.0.0 source checkout (`git clone --branch v2.0.0 https://github.com/duckdb/duckdb.git`).
+- DuckDB v2.0.1 source checkout (`git clone --branch v2.0.1 https://github.com/duckdb/duckdb.git`).
   The extension targets the DuckDB 2.0 C++ extension API and does not build against 1.x.
 - CMake and a C++17 toolchain supported by DuckDB.
 - Python 3 for documentation coverage checks.

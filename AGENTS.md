@@ -1,7 +1,7 @@
 # AGENTS.md
 
 This repository is an out-of-tree DuckDB extension named `finance`. It
-registers 383 SQL functions, all named `fin_*`, and targets DuckDB v2.0.0.
+registers 383 SQL functions, all named `fin_*`, and targets DuckDB v2.0.1.
 Work as a careful senior engineer: keep changes scoped, preserve existing user
 work, and verify behavior with DuckDB after edits.
 
@@ -54,11 +54,11 @@ Generated files. Do not edit them by hand; rerun the generator:
 
 ## Build And Test
 
-The extension builds against a DuckDB v2.0.0 checkout. The Makefile expects it
+The extension builds against a DuckDB v2.0.1 checkout. The Makefile expects it
 at `../duckdb`; set `DUCKDB_ROOT` when it is somewhere else.
 
 ```sh
-git clone --depth 1 --branch v2.0.0 https://github.com/duckdb/duckdb.git ../duckdb
+git clone --depth 1 --branch v2.0.1 https://github.com/duckdb/duckdb.git ../duckdb
 ```
 
 | Command | What it does | Needs a DuckDB build |

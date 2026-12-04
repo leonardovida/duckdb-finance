@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DUCKDB_VERSION: v2.0.0
+  DUCKDB_VERSION: v2.0.1
   EXTENSION_CI_TOOLS_VERSION: v2.0-cyanoptera
   EXTENSION_NAME: finance
 
@@ -54,7 +54,7 @@ jobs:
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     secrets: inherit
     with:
-      duckdb_version: v2.0.0
+      duckdb_version: v2.0.1
       ci_tools_version: v2.0-cyanoptera
       extension_name: finance
       reduced_ci_mode: enabled
