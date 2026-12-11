@@ -230,20 +230,30 @@ struct DatedFlow {
 
 //! Net trades on the same day before solving. An identically zero schedule
 //! has no identifiable rate, even if the guess fits exactly.
-static void NetDatedFlows(vector<DatedFlow> &flows) {
+static double NetDatedFlows(vector<DatedFlow> &flows, double scale) {
 	std::sort(flows.begin(), flows.end(), [](const DatedFlow &a, const DatedFlow &b) { return a.time < b.time; });
+	// Reserve enough exponent headroom even if all payments have the same
+	// sign and date. A common power of two preserves ratios without dividing
+	// tiny payments by the largest amount before the two-date shortcut.
+	double factor = 1.0;
+	if (scale >= std::numeric_limits<double>::max() / double(flows.size())) {
+		factor = std::ldexp(1.0, -std::ilogb(double(flows.size())) - 1);
+	}
+	double net_scale = 0.0;
 	idx_t count = 0;
 	for (idx_t i = 0; i < flows.size();) {
 		double day = flows[i].time;
 		CompensatedAccumulator net;
 		do {
-			net.Add(flows[i++].amount);
+			net.Add(flows[i++].amount * factor);
 		} while (i < flows.size() && flows[i].time == day);
 		if (net.Value() != 0.0) {
 			flows[count++] = {day, net.Value()};
+			net_scale = std::max(net_scale, std::fabs(net.Value()));
 		}
 	}
 	flows.resize(count);
+	return net_scale;
 }
 
 static double XIRR(const double *cf, const list_entry_t &entry, const date_t *dates, bool ordered, double guess,
@@ -280,7 +290,7 @@ static double XIRR(const double *cf, const list_entry_t &entry, const date_t *da
 		for (idx_t i = 0; i < entry.length; i++) {
 			flows[i] = {double(dates[i].days), cf[entry.offset + i]};
 		}
-		NetDatedFlows(flows);
+		scale = NetDatedFlows(flows, scale);
 		if (flows.size() < 2) {
 			return FIN_NAN;
 		}
