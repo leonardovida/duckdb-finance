@@ -33,6 +33,7 @@ struct WeightedQuantileState {
 	WeightedQuantileMethod method;
 	bool parameters_set;
 	bool invalid;
+	double endpoint;
 	double weight_scale;
 };
 
@@ -84,7 +85,19 @@ struct WeightedQuantileOperation : public FinOperationDefaults {
 		state.method = WeightedQuantileMethod::LINEAR;
 		state.parameters_set = false;
 		state.invalid = false;
+		state.endpoint = 0.0;
 		state.weight_scale = 0.0;
+	}
+
+	template <class STATE>
+	static void UpdateEndpoint(STATE &state, double value) {
+		if (state.weight_scale == 0.0) {
+			state.endpoint = value;
+		} else if (state.quantile == 0.0) {
+			state.endpoint = std::min(state.endpoint, value);
+		} else {
+			state.endpoint = std::max(state.endpoint, value);
+		}
 	}
 
 	static double ParseText(idx_t, string_t text) {
@@ -127,7 +140,11 @@ struct WeightedQuantileOperation : public FinOperationDefaults {
 			return;
 		}
 		if (weight > 0.0) {
-			state.values->push_back({value, weight});
+			if (state.quantile == 0.0 || state.quantile == 1.0) {
+				UpdateEndpoint(state, value);
+			} else {
+				state.values->push_back({value, weight});
+			}
 			state.weight_scale = std::max(state.weight_scale, weight);
 		}
 	}
@@ -145,13 +162,30 @@ struct WeightedQuantileOperation : public FinOperationDefaults {
 		target.quantile = source.quantile;
 		target.method = source.method;
 		target.parameters_set = true;
+		if ((target.quantile == 0.0 || target.quantile == 1.0) && source.weight_scale > 0.0) {
+			UpdateEndpoint(target, source.endpoint);
+		}
 		target.weight_scale = std::max(target.weight_scale, source.weight_scale);
-		target.values->insert(target.values->end(), source.values->begin(), source.values->end());
+		if (!source.values->empty()) {
+			target.values->insert(target.values->end(), source.values->begin(), source.values->end());
+		}
 	}
 
 	template <class T, class STATE>
 	static void Finalize(STATE &state, T &target, AggregateFinalizeData &finalize_data) {
-		if (state.invalid || !state.values || state.values->empty()) {
+		if (state.invalid) {
+			finalize_data.ReturnNull();
+			return;
+		}
+		if (state.quantile == 0.0 || state.quantile == 1.0) {
+			if (state.weight_scale == 0.0) {
+				finalize_data.ReturnNull();
+				return;
+			}
+			target = state.endpoint;
+			return;
+		}
+		if (!state.values || state.values->empty()) {
 			finalize_data.ReturnNull();
 			return;
 		}
@@ -159,12 +193,6 @@ struct WeightedQuantileOperation : public FinOperationDefaults {
 		if (std::all_of(state.values->begin(), state.values->end(),
 		                [first_value](const auto &entry) { return entry.first == first_value; })) {
 			target = first_value;
-			return;
-		}
-		if (state.quantile == 0.0 || state.quantile == 1.0) {
-			auto extrema = std::minmax_element(state.values->begin(), state.values->end(),
-			                                  [](const auto &lhs, const auto &rhs) { return lhs.first < rhs.first; });
-			target = state.quantile == 0.0 ? extrema.first->first : extrema.second->first;
 			return;
 		}
 		std::sort(state.values->begin(), state.values->end(),
