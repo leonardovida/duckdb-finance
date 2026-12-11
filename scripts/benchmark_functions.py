@@ -8,7 +8,7 @@ import statistics
 import subprocess
 from pathlib import Path
 
-from run_sql_with_trace import split_statements, sql_literal
+from run_sql_with_trace import duckdb_cli, split_statements, sql_literal
 
 
 def workload(scale):
@@ -51,8 +51,10 @@ FROM range({rows}) z(i);
         "bachelier_iv": "SELECT fsum(fin_bachelier_implied_vol(kind,normal,s-100,k-100,t,r)) result FROM quotes",
         "binomial_default": f"SELECT fsum(fin_binomial_price(kind,s,k,t,r,v)) result FROM (SELECT * FROM options LIMIT {trees})",
         "bond_risk_600_periods": "SELECT fsum(fin_bond_duration(coupon,ytm,300)) duration, fsum(fin_bond_convexity(coupon,ytm,300)) convexity FROM bonds",
+        "zero_coupon_ytm": "SELECT fsum(fin_bond_ytm(90 + coupon, 0, 10)) result FROM bonds",
         "irr": "SELECT fsum(fin_irr(cf)) result FROM flows",
         "xirr": "SELECT fsum(fin_xirr(cf,dates)) result FROM flows",
+        "two_flow_xirr": "SELECT fsum(fin_xirr([cf[1], 120.0], [dates[1], dates[5]])) result FROM flows",
         "matrix_vecmul": "SELECT fsum(fin_vector_sum(fin_matrix_vecmul(cov,w))) result FROM vectors",
         "portfolio_risk": "SELECT fsum(fin_portfolio_vol(w,cov)) vol, fsum(fin_vector_sum(fin_component_risk(w,cov))) components FROM vectors",
         "robust_means_cvar": "SELECT fin_trimmed_mean(r) trimmed, fin_winsorized_mean(r) winsorized, fin_cvar(r) cvar FROM observations",
@@ -98,6 +100,12 @@ def decode_output(stdout):
         results.append(value)
         clean = clean[end:]
     return timings, results
+
+
+def cpu_timings(stdout):
+    """CLI user + system CPU seconds, when supplied alongside wall time."""
+    pairs = re.findall(r"^Run Time \(s\): real [\d.]+ user ([\d.]+) sys ([\d.]+)", stdout, re.M)
+    return [float(user) + float(system) for user, system in pairs]
 
 
 def equivalent(a, b):
@@ -150,7 +158,7 @@ def main():
             profile = args.profile_dir / f"{name}.json"
             profile.unlink(missing_ok=True)
             sql += f"PRAGMA profiling_output={sql_literal(str(profile.resolve()))};\n{query};\n"
-    process = subprocess.run([args.duckdb, "-no-agent", "-init", "/dev/null", "-unsigned", "-json"], input=sql, text=True, capture_output=True)
+    process = subprocess.run([*duckdb_cli(args.duckdb), "-json"], input=sql, text=True, capture_output=True)
     if process.returncode:
         raise RuntimeError(process.stderr or process.stdout)
     try:
@@ -163,13 +171,18 @@ def main():
     profile_count = len(cases) if args.profile_dir else 0
     if len(timings) != len(cases)*runs or len(results) != len(timings)+profile_count:
         raise RuntimeError("DuckDB returned an unexpected number of timings/results")
+    cpu = cpu_timings(process.stdout)
     measurements = {}
     for i, (name, query) in enumerate(cases.items()):
-        values = timings[i*runs+args.warmups:(i+1)*runs]
+        measured = slice(i*runs+args.warmups, (i+1)*runs)
+        values = timings[measured]
         result = results[i*runs]
         if not all(equivalent(result, r) for r in results[i*runs:(i+1)*runs]):
             raise RuntimeError(f"Inconsistent repeated results for {name}")
         measurements[name] = {"median_seconds": statistics.median(values), "seconds": values, "result": result, "sql": query}
+        if len(cpu) == len(timings):
+            measurements[name]["cpu_seconds"] = cpu[measured]
+            measurements[name]["median_cpu_seconds"] = statistics.median(cpu[measured])
         if args.profile_dir:
             if not equivalent(result, results[len(timings)+i]):
                 raise RuntimeError(f"Profiled result differs for {name}")
@@ -184,6 +197,8 @@ def main():
             if not equivalent(before["result"], measurement["result"]):
                 raise RuntimeError(f"Baseline query/result mismatch for {name}")
             measurement["speedup"] = before["median_seconds"]/measurement["median_seconds"] if measurement["median_seconds"] else None
+            if before.get("median_cpu_seconds") and measurement.get("median_cpu_seconds"):
+                measurement["cpu_speedup"] = before["median_cpu_seconds"] / measurement["median_cpu_seconds"]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     for name, m in measurements.items():

@@ -7,7 +7,7 @@ import subprocess
 from decimal import Decimal, localcontext
 
 from benchmark_functions import decode_output
-from run_sql_with_trace import sql_literal
+from run_sql_with_trace import duckdb_cli, sql_literal
 
 
 def decimal(value):
@@ -130,7 +130,7 @@ def check(label, actual, expected):
 
 
 def run(duckdb, extension, sql):
-    return subprocess.run([duckdb, "-no-agent", "-init", "/dev/null", "-unsigned", "-json"],
+    return subprocess.run([*duckdb_cli(duckdb), "-json"],
                           input=f".bail on\nLOAD {sql_literal(extension)};\n{sql}",
                           text=True, capture_output=True, timeout=120)
 

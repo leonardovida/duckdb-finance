@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -118,6 +119,11 @@ def preview(statement: str) -> str:
     return " ".join(statement.split())
 
 
+def duckdb_cli(duckdb: str) -> list[str]:
+    """Run isolated tests without applying a developer's ~/.duckdbrc."""
+    return [duckdb, "-no-agent", "-init", os.devnull, "-unsigned"]
+
+
 def sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
@@ -129,7 +135,7 @@ def profile_path(output: Path, index: int) -> Path:
 def run_prefix(args: argparse.Namespace, statements: list[str], count: int, *, trace: bool) -> int:
     stderr = None if trace else subprocess.DEVNULL
     process = subprocess.Popen(
-        [args.duckdb, "-no-agent", "-unsigned"],
+        duckdb_cli(args.duckdb),
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=stderr,

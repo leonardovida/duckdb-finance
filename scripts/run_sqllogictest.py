@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from run_sql_with_trace import duckdb_cli, sql_literal
+
 
 @dataclass
 class Record:
@@ -25,10 +27,6 @@ class Record:
     expected: list[str] = field(default_factory=list)
     sort: str = "nosort"
     columns: int = 0
-
-
-def sql_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
 
 
 def parse(path: Path) -> list[Record]:
@@ -72,21 +70,22 @@ def parse(path: Path) -> list[Record]:
 
 
 def run(duckdb: str, extension: str, record: Record) -> str | None:
-    # The extension is loaded by path; `LOAD finance` records are covered by that.
-    if record.kind == "ok" and record.sql.strip().rstrip(";").lower() == "load finance":
-        return None
-    script = (
-        f"LOAD {sql_literal(extension)};\n.bail on\n.mode tabs\n.headers off\n.nullvalue NULL\n"
-        f"{record.sql.rstrip().rstrip(';')};\n"
-    )
+    # A missing extension or a crashed CLI must never satisfy an expected SQL error.
+    script = f".bail on\nLOAD {sql_literal(extension)};\n.print finance_ready\n.mode tabs\n.headers off\n.nullvalue NULL\n"
+    if record.kind != "ok" or record.sql.strip().rstrip(";").lower() != "load finance":
+        script += f"{record.sql.rstrip().rstrip(';')};\n"
     try:
         process = subprocess.run(
-            [duckdb, "-no-agent", "-unsigned", ":memory:"], input=script, capture_output=True, text=True, timeout=300
+            [*duckdb_cli(duckdb), ":memory:"], input=script, capture_output=True, text=True, timeout=300
         )
     except subprocess.TimeoutExpired:
         return f"line {record.line}: timed out"
     output = process.stdout.splitlines()
     error = process.stderr.strip()
+    if process.returncode not in (0, 1):
+        return f"line {record.line}: DuckDB exited with status {process.returncode}: {error}"
+    if not output or output.pop(0) != "finance_ready":
+        return f"line {record.line}: could not load finance: {error}"
     if record.kind == "error":
         if process.returncode == 0:
             return f"line {record.line}: expected an error, the statement succeeded"
