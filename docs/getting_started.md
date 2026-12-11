@@ -62,17 +62,21 @@ Expected shape: one row with `simple_return` near `0.05`, `total_return` near
 Options and implied volatility:
 
 ```sql
-SELECT
-  fin_bsm_price(spec) AS price,
-  (fin_bsm_greeks(spec)).delta AS delta,
-  fin_bsm_implied_vol('call', 10.450583572185565, 100, 100, 1, 0.05) AS implied_vol
-FROM (
-  SELECT fin_option_spec('call', 100, 100, 1, 0.05, 0.20) AS spec
-);
+WITH priced AS (
+  SELECT fin_bsm_all('call', 100, 100, 1, 0.05, 0.20) AS option_risk
+)
+SELECT option_risk.price, option_risk.delta,
+       fin_bsm_implied_vol('call', option_risk.price, 100, 100, 1, 0.05) AS implied_vol
+FROM priced;
 ```
 
 Expected shape: one row with price near `10.450584`, delta near `0.636831`,
 and implied volatility near `0.20`.
+
+Use [`fin_bsm_all`]({{ '/function-reference/#fin_bsm_all' | relative_url }})
+for price and Greeks together on a live option. At expiry or zero volatility
+use `fin_bsm_price` for the deterministic payoff. The combined result is
+`NULL` there because the full set of Greeks is undefined.
 
 Fixed income and cash flows:
 

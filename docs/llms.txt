@@ -16,10 +16,15 @@ Facts that hold for every function:
 To look a function up from a loaded session:
 
 ```sql
-SELECT function_name, function_type, parameters, description, examples
+SELECT function_name, function_type, parameters, parameter_types, return_type, description, examples
 FROM duckdb_functions()
 WHERE function_name = 'fin_bsm_price';
 ```
+
+Use the session's overloads for the installed version. The JSON catalog groups
+parameter names by signature family and includes units and failure behavior.
+Link to one function by appending its name as a URL fragment, for example
+https://leonardovida.github.io/duckdb-finance/function-reference/#fin_xirr
 
 ## Docs
 

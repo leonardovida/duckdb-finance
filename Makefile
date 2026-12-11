@@ -6,7 +6,7 @@ EXTENSION_PATH ?= $(BUILD_DIR)/extension/finance/finance.duckdb_extension
 EXT_NAME ?= finance
 EXT_CONFIG ?= $(EXTENSION_CONFIG)
 SMOKE_SQL ?= test/sql/smoke_queries.sql
-SQLLOGIC_TESTS ?= test/sql/smoke.test
+SQLLOGIC_TESTS ?= $(wildcard test/sql/*.test)
 GOLD_DATASET_SQL ?= test/sql/gold_dataset.sql
 GOLD_TEST_SQL ?= test/sql/gold_tests.sql
 PERF_OUTPUT ?= /tmp/duckdb-finance-profile.json
@@ -17,9 +17,10 @@ RELEASE_BUILD_DIR ?= $(DUCKDB_ROOT)/build/release
 GOLD_TRACE_SQL ?= /tmp/duckdb-finance-gold.sql
 COVARIANCE_TRACE_SQL ?= /tmp/duckdb-finance-covariance-workflow.sql
 DUCKDB_EXTRA_CMAKE_VARIABLES ?= -DBUILD_EXTENSIONS=
-SQL_TEST_PREAMBLE = printf "LOAD '$(EXTENSION_PATH)';\n.bail on\n"
+SQL_TEST_PREAMBLE = printf ".bail on\nLOAD '$(EXTENSION_PATH)';\n"
+SQL_TEST_CLI = "$(DUCKDB)" -no-agent -init /dev/null -unsigned
 
-.PHONY: debug release query test smoke smoke-quiet sqllogictest gold gold-quiet function-examples perf benchmark check-yaml check-docs check-docs-site check-tests check-perf-tests check-function-surface check-function-metadata check-function-catalog check-function-examples check-function-usability check-release-metadata check ci-static ci-duckdb-smoke ci-duckdb ci clean
+.PHONY: debug release query lookup test smoke smoke-quiet sqllogictest gold gold-quiet function-examples perf benchmark check-yaml check-docs check-docs-site check-tests check-perf-tests check-function-surface check-function-metadata check-function-catalog check-function-examples check-function-usability check-release-metadata check ci-static ci-duckdb-smoke ci-duckdb ci clean
 
 debug:
 	$(MAKE) -C $(DUCKDB_ROOT) debug EXTENSION_CONFIGS="$(EXTENSION_CONFIG)" EXTRA_CMAKE_VARIABLES="$(DUCKDB_EXTRA_CMAKE_VARIABLES)"
@@ -29,10 +30,14 @@ release:
 
 # Run one statement against the built extension: make query SQL="SELECT fin_version()"
 query: debug
-	@{ $(SQL_TEST_PREAMBLE); printf '%s\n' "$$SQL"; } | $(DUCKDB) -no-agent -unsigned
+	@{ $(SQL_TEST_PREAMBLE); printf '%s\n' "$$SQL"; } | $(SQL_TEST_CLI)
+
+# Search checked-in documentation without a DuckDB build or a network connection.
+lookup:
+	@python3 scripts/lookup_function.py "$$Q"
 
 smoke: debug
-	{ $(SQL_TEST_PREAMBLE); cat $(SMOKE_SQL); } | $(DUCKDB) -no-agent -unsigned
+	{ $(SQL_TEST_PREAMBLE); cat $(SMOKE_SQL); } | $(SQL_TEST_CLI)
 
 smoke-quiet: debug
 	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" "$(SMOKE_SQL)" >/dev/null
@@ -43,7 +48,7 @@ sqllogictest: debug
 	python3 scripts/run_sqllogictest.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" $(SQLLOGIC_TESTS)
 
 gold: debug
-	{ $(SQL_TEST_PREAMBLE); cat $(GOLD_DATASET_SQL); printf "\n"; cat $(GOLD_TEST_SQL); } | $(DUCKDB) -no-agent -unsigned
+	{ $(SQL_TEST_PREAMBLE); cat $(GOLD_DATASET_SQL); printf "\n"; cat $(GOLD_TEST_SQL); } | $(SQL_TEST_CLI)
 
 gold-quiet: debug
 	{ cat $(GOLD_DATASET_SQL); printf "\n"; cat $(GOLD_TEST_SQL); } > "$(GOLD_TRACE_SQL)"

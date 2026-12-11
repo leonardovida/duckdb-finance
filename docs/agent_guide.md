@@ -27,14 +27,15 @@ A plain-text index of the documentation is published at
 
 ## Look Up A Function
 
-Pick the route that matches what you have access to. Each returns the same
-facts: signature, purpose, return shape, and one runnable example.
+Use the loaded DuckDB catalog for exact overloads and types. Use the JSON
+catalog for the return contract, units, defaults and a self-contained query.
+When the two versions differ, target the version in the running session.
 
 **A DuckDB session with the extension loaded.** Ask the catalog:
 
 ```sql
 -- One function: parameters, description, runnable example
-SELECT function_type, parameters, description, examples
+SELECT function_type, parameters, parameter_types, return_type, description, examples
 FROM duckdb_functions()
 WHERE function_name = 'fin_bsm_price';
 
@@ -50,6 +51,8 @@ line with `name`, `kind`, `category`, `usage`, `parameters`, `purpose`,
 `returns`, `example`, and `source`:
 
 ```sh
+make lookup Q="bond duration"
+python3 scripts/lookup_function.py fin_bsm_price --json
 rg '"name": "fin_bsm_price"' docs/function_catalog.jsonl
 rg -i 'drawdown' docs/function_catalog.jsonl | jq -r '[.name, .kind, .purpose] | @tsv'
 jq -r 'select(.category == "Options And Volatility Models") | .name' docs/function_catalog.jsonl
@@ -66,7 +69,11 @@ rg -n 'fin_bsm_price\(' test/sql/gold_tests.sql
 
 **Only the website.** Fetch
 [`function_catalog.jsonl`]({{ '/function_catalog.jsonl' | relative_url }}) and
-filter it, or open the Function Reference and search for the row.
+filter it, or use a direct link such as
+[`fin_bsm_all`]({{ '/function-reference/#fin_bsm_all' | relative_url }}).
+The JSON `parameters` field groups argument names by signature family.
+Native functions can accept shorter prefixes. Check the actual overloads
+in DuckDB before omitting any arguments.
 
 Read the source (`source` in the catalog names the registering file) only when
 the reference row does not answer an edge-case question.
@@ -104,7 +111,7 @@ function is called.
 | Situation | Result |
 |---|---|
 | `NULL` argument to a scalar | `NULL` for that row. |
-| Numeric domain failure in a scalar (non-positive volatility, rate at or below -100%, solver finds no root) | `NULL` for that row. The query continues. |
+| Numeric domain failure in a scalar (negative volatility, invalid periodic base, solver finds no root) | `NULL` for that row. The query continues. |
 | Unknown configuration string (day count, compounding, option kind, method, calendar) | Error that starts with the function name, such as `fin_yearfrac: unknown day-count convention 'ACT/999'`. |
 | Invalid constant parameter of an aggregate (confidence outside (0, 1), non-positive annualization, period out of range) | Error that starts with the function name. |
 | NaN or infinite observation inside an aggregate group | `NULL` for that group. `fin_outlier_count` ignores such rows instead. |
@@ -163,9 +170,9 @@ the result.
 | Drawdown | `fin_max_drawdown`, `fin_avg_drawdown`, `fin_ulcer_index` |
 | Tail risk | `fin_var`, `fin_cvar` |
 | Benchmark-relative | `fin_beta`, `fin_alpha`, `fin_tracking_error`, `fin_information_ratio` |
-| Option price and Greeks | `fin_option_spec` with `fin_bsm_price`, `fin_bsm_greeks`; `fin_black76_price` for futures; `fin_bachelier_price` for normal vol; `fin_binomial_price` for American exercise |
+| Option price and Greeks | `fin_bsm_all` for a live European option, `fin_bsm_price` at expiry or zero volatility, `fin_black76_price` for futures, `fin_bachelier_price` for normal vol, `fin_binomial_price` for American exercise |
 | Implied volatility | `fin_bsm_implied_vol`, `fin_black76_implied_vol`, `fin_bachelier_implied_vol` |
-| Discounting and cash flows | `fin_discount_factor`, `fin_npv`, `fin_irr`, `fin_xirr` |
+| Discounting and cash flows | `fin_npv(rate, cashflows)` starts at time zero. Use `fin_irr` for equal periods. `fin_xirr` nets flows by date and annualizes on ACT/365F. Fewer than two dates with a nonzero balance give `NULL`. |
 | Bonds | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity`, `fin_dv01` |
 | Curve | `fin_bootstrap_curve`, `fin_interpolate_curve`, `fin_curve_zero_rate`, `fin_curve_discount_factor` |
 | Day counts and calendars | `fin_yearfrac`, `fin_is_business_day`, `fin_next_business_day`, `fin_prev_business_day`, `fin_business_days_between`, `fin_calendar` |
@@ -196,11 +203,8 @@ query for each row group.
 Worked example:
 
 ```sql
-SELECT
-  fin_bsm_price(spec) AS price,
-  (fin_bsm_greeks(spec)).delta AS delta,
-  (fin_bsm_greeks(spec)).vega AS vega
-FROM (SELECT fin_option_spec('call', 100.0, 100.0, 1.0, 0.05, 0.20) AS spec);
+SELECT risk.price, risk.delta, risk.vega
+FROM (SELECT fin_bsm_all('call', 100, 100, 1, 0.05, 0.20) AS risk);
 ```
 
 Assumptions: spot 100, strike 100, one year to expiry, 5% continuously

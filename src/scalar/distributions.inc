@@ -77,16 +77,23 @@ static void ClipFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	});
 }
 
-//! Round to a tick grid. The price/tick quotient is first snapped to the nearest integer when it is within
-//! 1e-9 relative of it, so on-grid prices such as 1.13 with tick 0.01 never move under 'up' or 'down'.
+//! Allow for floating-point error at grid boundaries, without ever rounding
+//! away a substantial fraction of a tick on fine grids.
 static double RoundToTick(double price, double tick, TickMode mode) {
 	if (!IsFinite(price) || !IsFinite(tick) || !(tick > 0.0)) {
 		return FIN_NAN;
 	}
-	double scaled = price / tick;
-	double nearest = std::round(scaled);
-	if (std::fabs(scaled - nearest) <= 1e-9 * std::max(1.0, std::fabs(scaled))) {
-		scaled = nearest;
+	double inverse = std::round(1.0 / tick);
+	bool reciprocal = IsFinite(inverse) && inverse >= 1.0 && 1.0 / inverse == tick;
+	double scaled = reciprocal ? price * inverse : price / tick;
+	if (!IsFinite(scaled)) {
+		// The tick is smaller than the spacing between representable prices.
+		return price;
+	}
+	double boundary = mode == TickMode::NEAREST ? std::round(scaled * 2.0) * 0.5 : std::round(scaled);
+	double tolerance = std::min(0.125, 2.0 * std::numeric_limits<double>::epsilon() * std::fabs(scaled));
+	if (std::fabs(scaled - boundary) <= tolerance) {
+		scaled = boundary;
 	}
 	double steps;
 	switch (mode) {
@@ -101,12 +108,7 @@ static double RoundToTick(double price, double tick, TickMode mode) {
 		break;
 	}
 	// Divide by the integer reciprocal for decimal ticks (0.01, 0.05, 0.25) so 113 ticks of 0.01 is exactly 1.13.
-	double inverse = 1.0 / tick;
-	double rounded_inverse = std::round(inverse);
-	if (rounded_inverse >= 1.0 && std::fabs(inverse - rounded_inverse) <= 1e-9 * rounded_inverse) {
-		return steps / rounded_inverse;
-	}
-	return steps * tick;
+	return reciprocal ? steps / inverse : steps * tick;
 }
 
 static void RoundToTickFunction(DataChunk &args, ExpressionState &, Vector &result) {

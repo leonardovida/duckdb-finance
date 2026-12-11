@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from check_function_examples import readme_queries
 from function_examples import ExampleError, parse_examples, render_signatures
 
 
@@ -13,6 +14,14 @@ def parse(text: str):
 
 
 class ParseExamplesTest(unittest.TestCase):
+    def test_readme_uses_local_extension_and_skips_shell_commands(self):
+        text = (
+            "```sql\nINSTALL finance FROM community;\nLOAD finance;\nSELECT fin_version();\n```\n"
+            "```sh\nmake check\n```\n"
+            "```sql\nSELECT fin_bps(0.01);\n```\n"
+        )
+        self.assertEqual(readme_queries(text), ["SELECT fin_version();", "SELECT fin_bps(0.01);"])
+
     def test_parses_headers_signatures_and_multiline_sql(self) -> None:
         examples = parse(
             "-- preamble\n\n"

@@ -1,3 +1,48 @@
+// Keep the public SQL macros and their named arguments. DuckDB's vector
+// executors propagate NULLs and specialize flat and constant inputs.
+static void Log1pFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	UnaryExecutor::Execute<double, double>(args.data[0], result, args.size(), [](double r) -> optional<double> {
+		if (!IsFinite(r) || r <= -1.0) {
+			return nullopt;
+		}
+		return std::log1p(r);
+	});
+}
+
+static void Expm1Function(DataChunk &args, ExpressionState &, Vector &result) {
+	UnaryExecutor::Execute<double, double>(args.data[0], result, args.size(), [](double r) -> optional<double> {
+		double value = std::expm1(r);
+		if (!IsFinite(r) || !IsFinite(value)) {
+			return nullopt;
+		}
+		return value;
+	});
+}
+
+template <bool LOG_RETURN>
+static void PriceReturnFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	BinaryExecutor::Execute<double, double, double>(
+	    args.data[0], args.data[1], result, args.size(), [](double price, double previous) -> optional<double> {
+		    if (!IsFinite(price) || !IsFinite(previous) || previous == 0.0) {
+			    return nullopt;
+		    }
+		    if (LOG_RETURN) {
+			    if (price <= 0.0 || previous <= 0.0) {
+				    return nullopt;
+			    }
+			    return LogRatio(price, previous);
+		    }
+		    // Subtract nearby levels before dividing. For opposite signs a
+		    // subtraction could overflow even when the ratio is representable.
+		    double value = std::signbit(price) == std::signbit(previous) ? (price - previous) / previous
+		                                                                : price / previous - 1.0;
+		    if (!IsFinite(value)) {
+			    return nullopt;
+		    }
+		    return value;
+	    });
+}
+
 static void YearFracFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	ConfigArg<DayCount> day_count(args, 2, ParseDayCountNoPeriod, DayCount::ACT_365F);
 	ExecuteDouble(args, result, [&](const PreparedInputs &input, idx_t row) {
@@ -60,8 +105,16 @@ static void AnnuityPaymentFunction(DataChunk &args, ExpressionState &, Vector &r
 		if (rate == 0.0) {
 			return -(pv + fv) / nper;
 		}
-		double growth = std::expm1(nper * std::log1p(rate));
-		return -(rate * (fv + (growth + 1.0) * pv)) / ((1.0 + rate * due) * growth);
+		double exponent = nper * std::log1p(rate);
+		// Discount the final balance for positive rates and compound the
+		// initial balance for negative rates. Both factors stay in [0, 1].
+		double change = std::expm1(-std::fabs(exponent));
+		double fixed = rate > 0.0 ? pv : fv;
+		double discounted = rate > 0.0 ? fv : pv;
+		double balance = change > -0.5 ? (fixed + discounted) + discounted * change
+		                               : fixed + discounted * std::exp(-std::fabs(exponent));
+		double annuity = -change / std::fabs(rate);
+		return -balance / annuity / (1.0 + rate * due);
 	});
 }
 
@@ -129,25 +182,146 @@ static double MIRR(const double *cashflows, const list_entry_t &entry, double fi
 		return FIN_NAN;
 	}
 	double finance_df = 1.0 / (1.0 + finance_rate);
-	double finance_discount = 1.0;
-	auto n = entry.length - 1;
-	double reinvest_growth = std::exp(double(n) * std::log1p(reinvest_rate));
+	double growth = 1.0 + reinvest_rate;
 	double pv_negative = 0.0;
 	double fv_positive = 0.0;
+	auto flows = cashflows + entry.offset;
+	// Accumulate from opposite ends. A late inflow never needs the growth
+	// factor for the entire schedule, which can overflow or underflow.
 	for (idx_t i = 0; i < entry.length; i++) {
-		double cf = cashflows[entry.offset + i];
-		if (cf < 0.0) {
-			pv_negative += cf * finance_discount;
-		} else {
-			fv_positive += cf * reinvest_growth;
+		if (!IsFinite(flows[i])) {
+			return FIN_NAN;
 		}
-		finance_discount *= finance_df;
-		reinvest_growth /= 1.0 + reinvest_rate;
+		fv_positive = fv_positive * growth + std::max(0.0, flows[i]);
+		pv_negative = pv_negative * finance_df + std::max(0.0, -flows[entry.length - 1 - i]);
 	}
-	if (!(pv_negative < 0.0) || !(fv_positive > 0.0)) {
+	if (!(pv_negative > 0.0) || !(fv_positive > 0.0)) {
 		return FIN_NAN;
 	}
-	return std::pow(-fv_positive / pv_negative, 1.0 / double(n)) - 1.0;
+	return std::expm1(LogRatio(fv_positive, pv_negative) / double(entry.length - 1));
+}
+
+static double IRR(const double *cf, list_entry_t entry, double guess) {
+	auto scale = IRRCashflowScale(cf, entry);
+	if (!IsFinite(scale)) {
+		return FIN_NAN;
+	}
+	// Shifting every nonzero flow equally leaves the roots unchanged. In
+	// particular, leading zeros must not discount the entire equation to zero.
+	while (cf[entry.offset] == 0.0) {
+		entry.offset++;
+		entry.length--;
+	}
+	while (cf[entry.offset + entry.length - 1] == 0.0) {
+		entry.length--;
+	}
+	auto first = cf + entry.offset;
+	auto last = first + entry.length - 1;
+	if (std::all_of(first + 1, last, [](double amount) { return amount == 0.0; })) {
+		return TwoFlowRate(*first, *last, double(entry.length - 1), guess);
+	}
+	return SolveRate([&](double rate) { return CashflowNPVEvaluation(rate, cf, entry, scale); }, guess);
+}
+
+struct DatedFlow {
+	double time;
+	double amount;
+};
+
+//! Net trades on the same day before solving. An identically zero schedule
+//! has no identifiable rate, even if the guess fits exactly.
+static double NetDatedFlows(vector<DatedFlow> &flows, double scale) {
+	std::sort(flows.begin(), flows.end(), [](const DatedFlow &a, const DatedFlow &b) { return a.time < b.time; });
+	// Reserve enough exponent headroom even if all payments have the same
+	// sign and date. A common power of two preserves ratios without dividing
+	// tiny payments by the largest amount before the two-date shortcut.
+	double factor = 1.0;
+	if (scale >= std::numeric_limits<double>::max() / double(flows.size())) {
+		factor = std::ldexp(1.0, -std::ilogb(double(flows.size())) - 1);
+	}
+	double net_scale = 0.0;
+	idx_t count = 0;
+	for (idx_t i = 0; i < flows.size();) {
+		double day = flows[i].time;
+		CompensatedAccumulator net;
+		do {
+			net.Add(flows[i++].amount * factor);
+		} while (i < flows.size() && flows[i].time == day);
+		if (net.Value() != 0.0) {
+			flows[count++] = {day, net.Value()};
+			net_scale = std::max(net_scale, std::fabs(net.Value()));
+		}
+	}
+	flows.resize(count);
+	return net_scale;
+}
+
+static double XIRR(const double *cf, const list_entry_t &entry, const date_t *dates, bool ordered, double guess,
+                   vector<DatedFlow> &flows) {
+	auto scale = IRRCashflowScale(cf, entry);
+	if (!IsFinite(scale)) {
+		return FIN_NAN;
+	}
+	if (entry.length == 2) {
+		double years = (double(dates[1].days) - double(dates[0].days)) / 365.0;
+		return years == 0.0 ? FIN_NAN : TwoFlowRate(cf[entry.offset], cf[entry.offset + 1], years, guess);
+	}
+	flows.resize(entry.length);
+	if (ordered) {
+		// Prepare chronological schedules directly in the solver's units.
+		double start = 0.0;
+		idx_t count = 0;
+		for (idx_t i = 0; i < entry.length; i++) {
+			double amount = cf[entry.offset + i];
+			if (amount == 0.0) {
+				continue;
+			}
+			double day = double(dates[i].days);
+			if (count == 0) {
+				start = day;
+			}
+			flows[count++] = {(day - start) / 365.0, amount};
+		}
+		flows.resize(count);
+		if (count == 2) {
+			return TwoFlowRate(flows[0].amount, flows[1].amount, flows[1].time, guess);
+		}
+	} else {
+		for (idx_t i = 0; i < entry.length; i++) {
+			flows[i] = {double(dates[i].days), cf[entry.offset + i]};
+		}
+		scale = NetDatedFlows(flows, scale);
+		if (flows.size() < 2) {
+			return FIN_NAN;
+		}
+		double start = flows.front().time;
+		if (flows.size() == 2) {
+			return TwoFlowRate(flows.front().amount, flows.back().amount, (flows.back().time - start) / 365.0, guess);
+		}
+		for (auto &flow : flows) {
+			flow.time = (flow.time - start) / 365.0;
+		}
+	}
+	// Do not scale before the two-payment closed form. The smaller flow
+	// could underflow even though the annualized rate is representable.
+	for (auto &flow : flows) {
+		flow.amount /= scale;
+	}
+	return SolveRate(
+	    [&](double rate) {
+		    double log_rate = std::log1p(rate);
+		    double npv = flows.front().amount;
+		    double gross = std::fabs(npv);
+		    double derivative = 0.0;
+		    for (idx_t i = 1; i < flows.size(); i++) {
+			    auto present_value = flows[i].amount * std::exp(-flows[i].time * log_rate);
+			    npv += present_value;
+			    gross += std::fabs(present_value);
+			    derivative -= flows[i].time * present_value;
+		    }
+		    return RateEvaluation {npv, derivative / (1.0 + rate), gross};
+	    },
+	    guess);
 }
 
 static void CashflowListFunction(DataChunk &args, ExpressionState &, Vector &result, CashflowKind kind) {
@@ -160,8 +334,7 @@ static void CashflowListFunction(DataChunk &args, ExpressionState &, Vector &res
 	const list_entry_t *date_entries = nullptr;
 	const date_t *date_values = nullptr;
 	const ValidityMask *date_validity = nullptr;
-	vector<double> amounts;
-	vector<double> years;
+	vector<DatedFlow> flows;
 	if (kind == CashflowKind::XIRR) {
 		date_entries = UnifiedVectorFormat::GetData<list_entry_t>(input.formats[1]);
 		auto &date_child = ListVector::GetChildMutable(args.data[1]);
@@ -183,50 +356,27 @@ static void CashflowListFunction(DataChunk &args, ExpressionState &, Vector &res
 			case CashflowKind::NPV:
 				value = CashflowNPV(input.GetDouble(0, row), cf, entry);
 				break;
-			case CashflowKind::IRR: {
-				auto scale = IRRCashflowScale(cf, entry);
-				double guess = args.ColumnCount() >= 2 ? input.GetDouble(1, row) : 0.1;
-				if (IsFinite(scale)) {
-					value = SolveRate([&](double rate) { return CashflowNPVEvaluation(rate, cf, entry, scale); }, guess);
-				}
+			case CashflowKind::IRR:
+				value = IRR(cf, entry, args.ColumnCount() >= 2 ? input.GetDouble(1, row) : 0.1);
 				break;
-			}
 			case CashflowKind::MIRR:
 				value = MIRR(cf, entry, input.GetDouble(1, row), input.GetDouble(2, row));
 				break;
 			case CashflowKind::XIRR: {
-				auto scale = IRRCashflowScale(cf, entry);
 				auto date_entry = date_entries[input.formats[1].sel->get_index(row)];
-				bool valid = IsFinite(scale) && date_entry.length == entry.length;
+				bool valid = date_entry.length == entry.length;
+				bool ordered = true;
 				for (idx_t i = 0; valid && i < date_entry.length; i++) {
 					auto pos = date_entry.offset + i;
 					valid = (!date_validity->CanHaveNull() || date_validity->RowIsValid(pos)) &&
 					        date_values[pos].IsFinite();
+					ordered = ordered && valid && (i == 0 || date_values[pos].days > date_values[pos - 1].days);
 				}
 				if (!valid) {
 					break;
 				}
-				amounts.clear();
-				years.clear();
-				auto first_day = int64_t(date_values[date_entry.offset].days);
-				for (idx_t i = 0; i < entry.length; i++) {
-					amounts.push_back(cf[entry.offset + i] / scale);
-					years.push_back(double(int64_t(date_values[date_entry.offset + i].days) - first_day) / 365.0);
-				}
 				double guess = args.ColumnCount() >= 3 ? input.GetDouble(2, row) : 0.1;
-				value = SolveRate(
-				    [&](double rate) {
-					    double log_rate = std::log1p(rate);
-					    double npv = 0.0;
-					    double derivative = 0.0;
-					    for (idx_t i = 0; i < amounts.size(); i++) {
-						    auto present_value = amounts[i] * std::exp(-years[i] * log_rate);
-						    npv += present_value;
-						    derivative -= years[i] * present_value;
-					    }
-					    return RateEvaluation {npv, derivative / (1.0 + rate)};
-				    },
-				    guess);
+				value = XIRR(cf, entry, date_values + date_entry.offset, ordered, guess, flows);
 				break;
 			}
 			}
@@ -266,10 +416,14 @@ static void NPVWithTimesFunction(DataChunk &args, ExpressionState &, Vector &res
 			                    : compounding == Compounding::SIMPLE  ? 0.0
 			                    : (1.0 + rate / frequency > 0.0) ? frequency * std::log1p(rate / frequency)
 			                                                       : FIN_NAN;
-			value = 0.0;
+			CompensatedAccumulator total;
 			for (idx_t i = 0; i < cashflow_entry.length; i++) {
 				double t = times.values[time_entry.offset + i];
 				double cf = cashflows.values[cashflow_entry.offset + i];
+				if (!IsFinite(t) || !IsFinite(cf)) {
+					total.Add(FIN_NAN);
+					break;
+				}
 				double df;
 				if (compounding == Compounding::SIMPLE) {
 					double base = 1.0 + rate * t;
@@ -277,8 +431,9 @@ static void NPVWithTimesFunction(DataChunk &args, ExpressionState &, Vector &res
 				} else {
 					df = std::exp(-log_growth * t);
 				}
-				value += cf * df;
+				total.Add(cf * df);
 			}
+			value = total.Value();
 		}
 		output[row] = value;
 		if (!std::isfinite(value)) {

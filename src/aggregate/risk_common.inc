@@ -114,12 +114,27 @@ static void FinUpdateLoop(Vector inputs[], idx_t input_count, idx_t count, STATE
 	D_ASSERT(input_count <= FIN_MAX_AGGREGATE_ARGS);
 	UnifiedVectorFormat formats[FIN_MAX_AGGREGATE_ARGS];
 	PhysicalType types[FIN_MAX_AGGREGATE_ARGS];
+	bool all_valid_doubles = true;
 	for (idx_t c = 0; c < input_count; c++) {
 		FinanceToUnifiedFormat(inputs[c], count, formats[c]);
 		types[c] = inputs[c].GetType().InternalType();
+		all_valid_doubles = all_valid_doubles && types[c] == PhysicalType::DOUBLE && !formats[c].validity.CanHaveNull();
+	}
+	FinRow row;
+	if (all_valid_doubles) {
+		// Common numeric chunks need neither per-row NULL checks nor type
+		// dispatch. Still follow each selection vector for constants and slices.
+		std::fill_n(row.valid, input_count, true);
+		for (idx_t i = 0; i < count; i++) {
+			for (idx_t c = 0; c < input_count; c++) {
+				auto &format = formats[c];
+				row.v[c] = UnifiedVectorFormat::GetData<double>(format)[format.sel->get_index(i)];
+			}
+			OP::UpdateRow(state_for_row(i), row, input_count);
+		}
+		return;
 	}
 	FinTextCache cache;
-	FinRow row;
 	idx_t indexes[FIN_MAX_AGGREGATE_ARGS];
 	for (idx_t i = 0; i < count; i++) {
 		for (idx_t c = 0; c < input_count; c++) {

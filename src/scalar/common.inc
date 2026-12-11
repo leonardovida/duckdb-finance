@@ -992,7 +992,7 @@ static double RateFromDiscount(double df, double ttm, Compounding compounding, i
 		return -std::log(df) / ttm;
 	}
 	if (compounding == Compounding::SIMPLE) {
-		return (1.0 / df - 1.0) / ttm;
+		return ((1.0 - df) / df) / ttm;
 	}
 	frequency = CompoundingFrequency(compounding, frequency);
 	if (frequency <= 0) {
@@ -1002,12 +1002,31 @@ static double RateFromDiscount(double df, double ttm, Compounding compounding, i
 	return f * std::expm1(-std::log(df) / (f * ttm));
 }
 
+//! Accurate for nearby positive values and for ratios outside the DOUBLE range.
+static double LogRatio(double numerator, double denominator) {
+	double change = (numerator - denominator) / denominator;
+	return std::fabs(change) < 0.5 ? std::log1p(change) : std::log(numerator) - std::log(denominator);
+}
+
 static double ForwardRate(double df1, double df2, double t1, double t2, Compounding compounding) {
 	if (!IsFinite(df1) || !IsFinite(df2) || !IsFinite(t1) || !IsFinite(t2) || !(df1 > 0.0) || !(df2 > 0.0) ||
 	    !(t2 > t1)) {
 		return FIN_NAN;
 	}
-	return RateFromDiscount(df2 / df1, t2 - t1, compounding, 1);
+	double years = t2 - t1;
+	if (!IsFinite(years)) {
+		return FIN_NAN;
+	}
+	if (compounding == Compounding::SIMPLE) {
+		return ((df1 - df2) / df2) / years;
+	}
+	// Avoid losing small forward spreads to rounding the ratio to one.
+	double continuous = LogRatio(df1, df2) / years;
+	if (compounding == Compounding::CONTINUOUS) {
+		return continuous;
+	}
+	double frequency = double(CompoundingFrequency(compounding, 1));
+	return frequency * std::expm1(continuous / frequency);
 }
 
 //! Number of coupon periods, or -1 for invalid input.
@@ -1092,6 +1111,10 @@ static double BondYTM(double price, double coupon_rate, double maturity_years, i
 		return FIN_NAN;
 	}
 	const double f = double(frequency);
+	if (coupon_rate == 0.0) {
+		double yield = f * std::expm1(LogRatio(face, price) / double(periods));
+		return yield > -f ? yield : FIN_NAN;
+	}
 	auto price_at = [&](double y) { return BondPriceForPeriods(coupon_rate, y, periods, frequency, face); };
 	// Price decreases in yield. Bracket the root.
 	double lo = std::nextafter(-f, 0.0);
@@ -1128,7 +1151,7 @@ static double BondYTM(double price, double coupon_rate, double maturity_years, i
 			hi = y;
 		}
 		double derivative = BondPriceDerivative(coupon_rate, y, periods, frequency, face);
-		// Newton on ln(price) in ln(1 + y / f): exactly linear for a zero-coupon bond, so deeply negative
+		// Newton on ln(price) in ln(1 + y / f): deeply negative
 		// yields on long bonds converge in a few steps instead of creeping along the price curve.
 		double slope = derivative / p * (f + y);
 		double next = f * std::expm1(std::log1p(y / f) - (std::log(p) - std::log(price)) / slope);
@@ -1150,13 +1173,16 @@ static double BondDuration(double coupon_rate, double ytm, double maturity_years
 		return FIN_NAN;
 	}
 	double f = double(frequency);
-	double coupon = face * coupon_rate / f;
-	double price = BondPriceForPeriods(coupon_rate, ytm, periods, frequency, face);
 	double period_df = 1.0 / (1.0 + ytm / f);
-	auto sums = SumBondDiscounts(period_df, periods);
-	double weighted = (coupon * sums.first + face * double(periods) * sums.discount) / f;
-	double macaulay = weighted / price;
-	return kind == DurationKind::MODIFIED ? macaulay / (1.0 + ytm / f) : macaulay;
+	double macaulay = double(periods) / f;
+	if (coupon_rate != 0.0) {
+		// Face cancels. Use the same discount factors in both moments.
+		auto sums = SumBondDiscounts(period_df, periods);
+		double coupon = coupon_rate / f;
+		double price = coupon * sums.sum + sums.discount;
+		macaulay = (coupon * sums.first + double(periods) * sums.discount) / price / f;
+	}
+	return kind == DurationKind::MODIFIED ? macaulay * period_df : macaulay;
 }
 
 static double BondConvexity(double coupon_rate, double ytm, double maturity_years, int64_t frequency, double face) {
@@ -1165,13 +1191,15 @@ static double BondConvexity(double coupon_rate, double ytm, double maturity_year
 		return FIN_NAN;
 	}
 	double f = double(frequency);
-	double coupon = face * coupon_rate / f;
-	double price = BondPriceForPeriods(coupon_rate, ytm, periods, frequency, face);
 	double period_df = 1.0 / (1.0 + ytm / f);
-	auto sums = SumBondDiscounts(period_df, periods);
-	double convexity = period_df * period_df *
-	                   (coupon * sums.second + face * double(periods) * (double(periods) + 1.0) * sums.discount);
-	return convexity / (price * f * f);
+	double moment = double(periods) * (double(periods) + 1.0);
+	if (coupon_rate != 0.0) {
+		auto sums = SumBondDiscounts(period_df, periods);
+		double coupon = coupon_rate / f;
+		double price = coupon * sums.sum + sums.discount;
+		moment = (coupon * sums.second + moment * sums.discount) / price;
+	}
+	return moment * period_df * period_df / (f * f);
 }
 
 //===--------------------------------------------------------------------===//
@@ -1708,15 +1736,27 @@ static bool MakeBSMKernel(const OptionRow &o, BSMKernel &k) {
 	return IsFinite(k.d1) && IsFinite(k.d2);
 }
 
-static double BSMPriceFromKernel(bool call, const BSMKernel &k) {
-	if (call) {
-		return k.spot * k.df_dividend * NormCDF(k.d1) - k.strike * k.df_rate * NormCDF(k.d2);
+static double SignedNormalCDF(bool call, double d) {
+	// Evaluate the put tail directly, even when N(d) rounds to one.
+	return call ? NormCDF(d) : -NormCDF(-d);
+}
+
+//! Price and all five Greeks together need just two normal CDF evaluations.
+struct BSMProbabilities {
+	BSMProbabilities(bool call, const BSMKernel &k)
+	    : signed_d1(SignedNormalCDF(call, k.d1)), signed_d2(SignedNormalCDF(call, k.d2)) {
 	}
-	return k.strike * k.df_rate * NormCDF(-k.d2) - k.spot * k.df_dividend * NormCDF(-k.d1);
+
+	double signed_d1;
+	double signed_d2;
+};
+
+static double BSMPriceFromKernel(const BSMProbabilities &p, const BSMKernel &k) {
+	return k.spot * k.df_dividend * p.signed_d1 - k.strike * k.df_rate * p.signed_d2;
 }
 
 static double BSMDeltaFromKernel(bool call, const BSMKernel &k) {
-	return call ? k.df_dividend * NormCDF(k.d1) : -k.df_dividend * NormCDF(-k.d1);
+	return k.df_dividend * SignedNormalCDF(call, k.d1);
 }
 
 static double BSMGammaFromKernel(const BSMKernel &k) {
@@ -1728,21 +1768,14 @@ static double BSMVegaFromKernel(const BSMKernel &k) {
 }
 
 //! Theta = dV/dt in calendar time (= -dV/dT), per year.
-static double BSMThetaFromKernel(bool call, const BSMKernel &k) {
+static double BSMThetaFromKernel(const BSMProbabilities &p, const BSMKernel &k) {
 	double first = -k.spot * k.df_dividend * k.pdf_d1 * k.vol / (2.0 * k.sqrt_ttm);
-	if (call) {
-		return first - k.rate * k.strike * k.df_rate * NormCDF(k.d2) +
-		       k.dividend_yield * k.spot * k.df_dividend * NormCDF(k.d1);
-	}
-	return first + k.rate * k.strike * k.df_rate * NormCDF(-k.d2) -
-	       k.dividend_yield * k.spot * k.df_dividend * NormCDF(-k.d1);
+	return first - k.rate * k.strike * k.df_rate * p.signed_d2 +
+	       k.dividend_yield * k.spot * k.df_dividend * p.signed_d1;
 }
 
-static double BSMRhoFromKernel(bool call, const BSMKernel &k) {
-	if (call) {
-		return k.strike * k.ttm * k.df_rate * NormCDF(k.d2);
-	}
-	return -k.strike * k.ttm * k.df_rate * NormCDF(-k.d2);
+static double BSMRhoFromKernel(double signed_d2, const BSMKernel &k) {
+	return k.strike * k.ttm * k.df_rate * signed_d2;
 }
 
 //! Deterministic forward at expiry when ttm == 0 or vol == 0: +1 ITM, -1 OTM, 0 at the money.
@@ -1768,7 +1801,7 @@ static double BSMPrice(const OptionRow &o) {
 	if (!MakeBSMKernel(o, k)) {
 		return FIN_NAN;
 	}
-	return BSMPriceFromKernel(o.call, k);
+	return BSMPriceFromKernel({o.call, k}, k);
 }
 
 //! Risk-neutral probability of finishing in the money, N(d2) / N(-d2); deterministic limit at expiry.
@@ -1904,8 +1937,9 @@ static double BSMHigherGreek(const OptionRow &o, HigherGreek greek) {
 		return k.df_dividend * k.pdf_d1 / (2.0 * o.spot * o.ttm * k.st) *
 		       (2.0 * q * o.ttm + 1.0 + k.d1 * (2.0 * (o.rate - q) * o.ttm - k.d2 * k.st) / k.st);
 	case HigherGreek::ELASTICITY: {
-		double price = BSMPriceFromKernel(o.call, k);
-		return BSMDeltaFromKernel(o.call, k) * o.spot / price;
+		BSMProbabilities p(o.call, k);
+		double price = BSMPriceFromKernel(p, k);
+		return k.df_dividend * p.signed_d1 * o.spot / price;
 	}
 	default:
 		return FIN_NAN;
@@ -1977,28 +2011,26 @@ static double BSMImpliedVol(const OptionRow &o, double price, double guess, doub
 	if (!ValidBSMInputs(base) || !(o.ttm > 0.0) || !IsFinite(price) || !(price >= 0.0)) {
 		return FIN_NAN;
 	}
-	double upper_bound = o.call ? o.spot * std::exp(-o.dividend_yield * o.ttm) : o.strike * std::exp(-o.rate * o.ttm);
-	if (!IsFinite(upper_bound) || !(price < upper_bound)) {
+	// Only the normal probabilities and density vary with volatility.
+	const double spot_pv = o.spot * std::exp(-o.dividend_yield * o.ttm);
+	const double strike_pv = o.strike * std::exp(-o.rate * o.ttm);
+	if (!IsFinite(spot_pv) || !IsFinite(strike_pv) || !(price < (o.call ? spot_pv : strike_pv))) {
 		return FIN_NAN;
 	}
-	BSMKernel kernel;
-	OptionRow unit = o;
-	unit.vol = 1.0;
-	if (!MakeBSMKernel(unit, kernel)) {
-		return FIN_NAN;
-	}
+	const double root_time = std::sqrt(o.ttm);
 	const double log_moneyness = std::log(o.spot / o.strike) + (o.rate - o.dividend_yield) * o.ttm;
+	if (!IsFinite(log_moneyness)) {
+		return FIN_NAN;
+	}
 	return ImpliedVolSolve(
 	    [&](double vol) {
 		    if (vol == 0.0) {
-			    return std::make_pair(BSMPrice(base), 0.0);
+			    return std::make_pair(OptionPayoff(o.call, spot_pv, strike_pv), 0.0);
 		    }
-		    kernel.vol = vol;
-		    kernel.st = vol * kernel.sqrt_ttm;
-		    kernel.d1 = log_moneyness / kernel.st + 0.5 * kernel.st;
-		    kernel.d2 = kernel.d1 - kernel.st;
-		    kernel.pdf_d1 = NormPDF(kernel.d1);
-		    return std::make_pair(BSMPriceFromKernel(o.call, kernel), BSMVegaFromKernel(kernel));
+		    double st = vol * root_time;
+		    double d1 = log_moneyness / st + 0.5 * st;
+		    double value = spot_pv * SignedNormalCDF(o.call, d1) - strike_pv * SignedNormalCDF(o.call, d1 - st);
+		    return std::make_pair(value, spot_pv * NormPDF(d1) * root_time);
 	    },
 	    // The absolute price tolerance shrinks with the underlying so low-priced instruments (sub-unit FX,
 	    // penny stocks) are not accepted while the volatility is still visibly off.
@@ -2600,16 +2632,28 @@ static double CompensatedDot(const double *x, const double *y, idx_t n) {
 	return sum + comp;
 }
 
-static double CompensatedSum(const double *x, idx_t n) {
+struct CompensatedAccumulator {
 	double sum = 0.0;
 	double comp = 0.0;
-	for (idx_t i = 0; i < n; i++) {
-		double t = sum + x[i];
+
+	void Add(double x) {
+		double t = sum + x;
 		double z = t - sum;
-		comp += (sum - (t - z)) + (x[i] - z);
+		comp += (sum - (t - z)) + (x - z);
 		sum = t;
 	}
-	return sum + comp;
+
+	double Value() const {
+		return sum + comp;
+	}
+};
+
+static double CompensatedSum(const double *x, idx_t n) {
+	CompensatedAccumulator total;
+	for (idx_t i = 0; i < n; i++) {
+		total.Add(x[i]);
+	}
+	return total.Value();
 }
 
 //! Cyclic Jacobi eigen-decomposition of a symmetric n x n row-major matrix. On return `a` holds
@@ -2873,35 +2917,47 @@ static double LinearInterpolateList(const double *x, const list_entry_t &x_entry
 struct RateEvaluation {
 	double value;
 	double derivative;
+	double gross;
+
+	bool Converged() const {
+		// Discounting can make every term small without bringing the NPV
+		// close to zero relative to the discounted cash flows.
+		return gross > 0.0 && IsFinite(gross) && std::fabs(value) <= 1e-14 * gross;
+	}
 };
 
 static double CashflowNPV(double rate, const double *cashflows, const list_entry_t &entry) {
 	if (!IsFinite(rate) || rate <= -1.0) {
 		return FIN_NAN;
 	}
-	double result = 0.0;
+	CompensatedAccumulator result;
 	double discount = 1.0;
 	double period_df = 1.0 / (1.0 + rate);
 	for (idx_t i = 0; i < entry.length; i++) {
-		result += cashflows[entry.offset + i] * discount;
+		if (cashflows[entry.offset + i] != 0.0) {
+			result.Add(cashflows[entry.offset + i] * discount);
+		}
 		discount *= period_df;
 	}
-	return result;
+	return result.Value();
 }
 
 static RateEvaluation CashflowNPVEvaluation(double rate, const double *cashflows, const list_entry_t &entry,
                                             double scale) {
-	double value = 0.0;
+	// Evaluate the polynomial in q = 1/(1+r) and its derivative together
+	// by Horner's rule. No separate discount powers or period conversions.
+	auto flows = cashflows + entry.offset;
+	double q = 1.0 / (1.0 + rate);
+	double value = flows[entry.length - 1] / scale;
 	double derivative = 0.0;
-	double discount = 1.0;
-	double period_df = 1.0 / (1.0 + rate);
-	for (idx_t i = 0; i < entry.length; i++) {
-		auto present_value = (cashflows[entry.offset + i] / scale) * discount;
-		value += present_value;
-		derivative -= double(i) * present_value * period_df;
-		discount *= period_df;
+	double gross = std::fabs(value);
+	for (idx_t i = entry.length - 1; i > 0; i--) {
+		double amount = flows[i - 1] / scale;
+		derivative = derivative * q + value;
+		value = value * q + amount;
+		gross = gross * q + std::fabs(amount);
 	}
-	return {value, derivative};
+	return {value, -derivative * q * q, gross};
 }
 
 //! Largest absolute cashflow, or NaN when the flows are non-finite or lack a sign change.
@@ -2935,11 +2991,12 @@ static double SolveBracketedRate(const FUNC &fn, double lo, double hi, double fl
 	}
 	for (idx_t i = 0; i < 200; i++) {
 		double mid = 0.5 * (lo + hi);
-		double fmid = fn(mid).value;
+		auto evaluated = fn(mid);
+		double fmid = evaluated.value;
 		if (!std::isfinite(fmid)) {
 			return FIN_NAN;
 		}
-		if (std::fabs(fmid) < 1e-14 || hi - lo < 1e-12 * std::max(1.0, std::fabs(mid))) {
+		if (evaluated.Converged() || hi - lo < 1e-12 * std::max(1.0, std::fabs(mid))) {
 			return mid;
 		}
 		if (RateRootBracketed(flo, fmid)) {
@@ -2952,12 +3009,26 @@ static double SolveBracketedRate(const FUNC &fn, double lo, double hi, double fl
 	return 0.5 * (lo + hi);
 }
 
+constexpr double MIN_RATE = -1.0 + 1e-12;
+constexpr double MAX_RATE = 1e12;
+
+static bool ValidRateGuess(double guess) {
+	return guess > MIN_RATE && guess <= MAX_RATE;
+}
+
+//! With two opposite flows there is a unique root, even for very long schedules.
+static double TwoFlowRate(double first, double last, double periods, double guess) {
+	if (!ValidRateGuess(guess) || std::signbit(first) == std::signbit(last)) {
+		return FIN_NAN;
+	}
+	double rate = std::expm1(LogRatio(std::fabs(last), std::fabs(first)) / periods);
+	return rate >= MIN_RATE && rate <= MAX_RATE ? rate : FIN_NAN;
+}
+
 //! Newton from the caller's guess, then a safeguarded bracket search around it. NaN when no root is found.
 template <class FUNC>
 static double SolveRate(const FUNC &fn, double guess) {
-	constexpr double MIN_RATE = -1.0 + 1e-12;
-	constexpr double MAX_RATE = 1e12;
-	if (!std::isfinite(guess) || guess <= MIN_RATE || guess > MAX_RATE) {
+	if (!ValidRateGuess(guess)) {
 		return FIN_NAN;
 	}
 	// IRR and XIRR may have multiple valid roots. Start at the caller's guess so
@@ -2969,11 +3040,11 @@ static double SolveRate(const FUNC &fn, double guess) {
 		if (!std::isfinite(value)) {
 			break;
 		}
-		if (std::fabs(value) < 1e-14) {
+		if (evaluated.Converged()) {
 			return rate;
 		}
 		double derivative = evaluated.derivative;
-		if (!std::isfinite(derivative) || std::fabs(derivative) < 1e-14) {
+		if (!std::isfinite(derivative) || derivative == 0.0) {
 			break;
 		}
 		double next = rate - value / derivative;

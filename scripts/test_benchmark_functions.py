@@ -1,6 +1,6 @@
 import unittest
 
-from benchmark_functions import decode_output, equivalent, select_setup, workload
+from benchmark_functions import cpu_timings, decode_output, equivalent, select_setup, workload
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -10,6 +10,11 @@ class BenchmarkTests(unittest.TestCase):
         times, results = decode_output(output)
         self.assertEqual(times, [0.125, 0.001])
         self.assertEqual(results, [[{"result": 2.0}], [{"result": None}]])
+        self.assertEqual(cpu_timings(output), [0.1, 0.0])
+
+    def test_cpu_time_includes_system_time_when_available(self):
+        self.assertEqual(cpu_timings("Run Time (s): real 0.200 user 0.125 sys 0.25\n"), [0.375])
+        self.assertEqual(cpu_timings("Run Time (s): real 0.200\n"), [])
 
     def test_output_comparison_rejects_missing_and_changed_results(self):
         self.assertTrue(equivalent([{"v": 1.0}], [{"v": 1.0 + 1e-10}]))

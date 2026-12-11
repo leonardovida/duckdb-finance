@@ -64,7 +64,51 @@ SELECT
   assert_eq('annuity invalid rate', fin_annuity_payment(-2, 10, 100), NULL),
   assert_near('annuity tiny rate long term', fin_annuity_payment(1e-15, 1e9, 100), -1.0000005000000838e-7, 1e-19);
 
+-- Cash-flow identities remain valid when an intermediate discount or growth
+-- factor would underflow, or large opposite amounts leave a small residual.
 SELECT
+  assert_near('perpetuity limit', fin_annuity_payment(0.1, 10000, 100), -10, 1e-12),
+  assert_near('perpetuity due limit', fin_annuity_payment(0.1, 10000, 100, 50, 'begin'), -10/1.1, 1e-12),
+  assert_near('interest only tiny rate', fin_annuity_payment(1e-18, 12, 100, -100), -1e-16, 1e-30),
+  assert_near('negative rate retained balance', fin_annuity_payment(-0.5, 60, 100), -50 * pow(2,-60), 1e-30),
+  assert_eq('npv cancellation', fin_npv(0, [1e18, 1, -1e18]), 1),
+  assert_eq('timed npv cancellation', fin_npv([1e18, 1, -1e18], [0, 0, 0], 0.1), 1),
+  assert_eq('timed npv infinite time', fin_npv([1, 2], [0, 'Infinity'::DOUBLE], 0.1), NULL),
+  assert_near('mirr late receipt', fin_mirr(list_concat([-100], list_resize([]::INT[], 2000, 0), [200]), 0.05, 0.5),
+              pow(2, 1.0/2001)-1, 1e-15),
+  assert_near('irr padded zeros', fin_irr(list_concat(list_resize([]::INT[], 1000, 0), [-100, 60, 60, 0])),
+              0.1306623862918075, 1e-12),
+  assert_near('irr sparse schedule', fin_irr([-100, 0, 0, 0, 0, 0, 6400]), 1, 1e-12),
+  assert_eq('irr invalid guess on unique root', fin_irr([-100, 110], -1), NULL),
+  assert_eq('xirr indeterminate', fin_xirr([-100, 100], [DATE '2025-01-01', DATE '2025-01-01']), NULL),
+  assert_eq('xirr offsetting trades', fin_xirr([-100, 120, 100, -120],
+            [DATE '2025-01-01', DATE '2026-01-01', DATE '2025-01-01', DATE '2026-01-01']), NULL),
+  assert_near('xirr unordered net cashflows', fin_xirr([140, -100, -20],
+              [DATE '2026-01-01', DATE '2025-01-01', DATE '2026-01-01']), 0.2, 1e-12),
+  assert_near('xirr reversed pair', fin_xirr([125, -100],
+              [DATE '2026-01-01', DATE '2025-01-01']), 0.25, 1e-12),
+  assert_near('xirr zero padding', fin_xirr([0, -100, 90, 0],
+              [DATE '1000-01-01', DATE '2025-01-01', DATE '2026-01-01', DATE '20000-01-01']), -0.1, 1e-12),
+  assert_near('xirr enormous ratio', fin_xirr([-1e-200, 0, 1e200],
+              [DATE '2000-01-01', DATE '2000-01-02', DATE '2000-01-01' + 146000]), 9.0, 1e-12),
+  assert_eq('xirr same-day totals exceed double', fin_xirr([-1e308, -1e308, 1e308, 1e308],
+            [DATE '2025-01-01', DATE '2025-01-01', DATE '2026-01-01', DATE '2026-01-01'], 0), 0.0),
+  assert_near('xirr large unsorted net payments', fin_xirr([1e308, -1e308, 1e308, -1e308, 2e307],
+              [DATE '2026-01-01', DATE '2025-01-01', DATE '2026-01-01', DATE '2025-01-01', DATE '2026-01-01']),
+              0.1, 1e-12),
+  assert_near('xirr same-day net with extreme ratio', fin_xirr([-2e-200, 1e-200, 1e200],
+              [DATE '2000-01-01', DATE '2000-01-01', DATE '2000-01-01' + 146000]), 9.0, 1e-12),
+  assert_eq('xirr null date', fin_xirr([-100, 0, 110], [DATE '2025-01-01', NULL, DATE '2026-01-01']), NULL),
+  assert_eq('irr opposing signs without root', fin_irr([-100, 50, -100]), NULL),
+  assert_eq('xirr invalid guess on unique root', fin_xirr([-100, 110],
+            [DATE '2025-01-01', DATE '2026-01-01'], 'NaN'::DOUBLE), NULL);
+
+SELECT
+  assert_near('simple rate near par', fin_rate_from_discount(0.9999999999999999::DOUBLE, 1, 'simple'),
+              1.1102230246251568e-16, 1e-30),
+  assert_near('forward near par', fin_forward_rate(1, 0.9999999999999999::DOUBLE, 0, 1, 'simple'),
+              1.1102230246251568e-16, 1e-30),
+  assert_near('extreme continuous forward', fin_forward_rate(1e200, 1e-200, 0, 1), 400*ln(10), 1e-12),
   assert_eq('rate rejects infinite discount factor', fin_rate_from_discount('Infinity'::DOUBLE, 1, 'simple'), NULL),
   assert_eq('rate rejects infinite time', fin_rate_from_discount(0.9, 'Infinity'::DOUBLE), NULL),
   assert_eq('forward rejects infinite time', fin_forward_price(100, 'Infinity'::DOUBLE, 0.05, 0.1), NULL),
@@ -186,6 +230,7 @@ SELECT
   assert_near('iv honors supplied guess', fin_bsm_implied_vol('call', 10.450583572185565, 100, 100, 1, 0.05, 0, 0.2, 1e-12, 1), 0.2, 1e-12),
   assert_eq('iv rejects unconverged solve', fin_bsm_implied_vol('call', 10.450583572185565, 100, 100, 1, 0.05, 0, 3.0, 1e-12, 1), NULL),
   assert_near('iv zero volatility', fin_bsm_implied_vol('call', fin_bsm_price('call', 110, 100, 1, 0.05, 0), 110, 100, 1, 0.05), 0.0, 1e-12),
+  assert_near('put iv discounted intrinsic', fin_bsm_implied_vol('put', fin_bsm_price('put', 90, 100, 2, -0.01, 0, 0.03), 90, 100, 2, -0.01, 0.03), 0.0, 1e-12),
   assert_eq('iv rejects negative guess', fin_bsm_implied_vol('call', 10.0, 100, 100, 1, 0.05, 0, -1), NULL),
   assert_eq('black76 iv upper bound', fin_black76_implied_vol('call', 100, 100, 100, 1, 0), NULL),
   assert_eq('black76 expired iv', fin_black76_implied_vol('call', 0, 100, 100, 0, 0), NULL),
@@ -208,8 +253,7 @@ SELECT
   assert_near('bond ytm price roundtrip', fin_bond_price(coupon, fin_bond_ytm(reference, coupon, maturity, freq, face), maturity, freq, face), reference, 1e-9)
 FROM reconciled;
 
--- Native scalars bind by position and reject `name := value` (test/sql/smoke.test);
--- column references, select-list aliases, struct fields and lambda parameters
+-- Column references, select-list aliases, struct fields and lambda parameters
 -- whose names look like parameter names are ordinary positional arguments.
 SELECT
   assert_near('bond select-list alias argument', bond, 104.49129250312109, 1e-9),
@@ -220,6 +264,14 @@ FROM (SELECT {'coupon': 0.05, 'ytm': 0.04, 'maturity': 5.0} AS s, 0.05 AS coupon
 
 SELECT
   assert_near('bond high yield', fin_bond_ytm(0.01, 0, 1, 1, 100), 9999.0, 1e-7),
+  assert_near('zero coupon deep discount', fin_bond_ytm(1e-198, 0, 100, 1, 100), 99, 1e-10),
+  assert_near('long bond negative yield', fin_bond_ytm(fin_bond_price(.03, -.01, 1000), .03, 1000), -.01, 1e-12),
+  assert_near('zero coupon duration underflow', fin_bond_duration(0, 1, 2000, 1), 2000, 1e-10),
+  assert_near('zero coupon convexity underflow', fin_bond_convexity(0, 1, 2000, 1), 2000*2001/4, 1e-10),
+  assert_near('duration face invariant', fin_bond_duration(.05, .03, 30, 2, 1e308),
+              fin_bond_duration(.05, .03, 30), 1e-12),
+  assert_near('convexity face invariant', fin_bond_convexity(.05, .03, 30, 2, 1e308),
+              fin_bond_convexity(.05, .03, 30), 1e-12),
   assert_eq('bond out of range periods', fin_bond_price(0.05, 0.04, 1e30, 2), NULL),
   assert_eq('bond duration invalid frequency', fin_bond_duration(0.05, 0.04, 5, 0), NULL),
   assert_eq('bond convexity out of range periods', fin_bond_convexity(0.05, 0.04, 1e30, 2), NULL),
@@ -656,9 +708,14 @@ WITH cases AS (
          0.10 + (i % 23)::DOUBLE / 100 AS v, (i % 5)::DOUBLE / 100 AS q
   FROM range(400) x(i)
 ), priced AS (
-  SELECT *, fin_bsm_all(kind, s, k, t, r, v, q) AS a FROM cases
+  SELECT *, fin_bsm_all(kind, s, k, t, r, v, q) AS a, fin_bsm_greeks(kind, s, k, t, r, v, q) AS g FROM cases
 )
 SELECT
+  assert_true('bundled greeks match scalar calls', bool_and(coalesce(
+    a.delta = g.delta AND a.gamma = g.gamma AND a.vega = g.vega AND a.theta = g.theta AND a.rho = g.rho
+    AND abs(g.theta - fin_bsm_theta(kind,s,k,t,r,v,q)) < 1e-12
+    AND abs(g.rho - fin_bsm_rho(kind,s,k,t,r,v,q)) < 1e-12
+    AND abs(a.price - fin_bsm_price(kind,s,k,t,r,v,q)) < 1e-12, false))),
   assert_true('bsm swept parity', bool_and(abs(fin_bsm_price('call', s, k, t, r, v, q) -
     fin_bsm_price('put', s, k, t, r, v, q) - s * exp(-q*t) + k * exp(-r*t)) < 1e-10)),
   assert_true('bsm swept delta derivative', bool_and(abs(a.delta -
@@ -716,6 +773,12 @@ SELECT
 SELECT
   assert_near('round to tick keeps on-grid price down', fin_round_to_tick(1.13, 0.01, 'down'), 1.13, 0),
   assert_near('round to tick keeps on-grid price up', fin_round_to_tick(1.13, 0.01, 'up'), 1.13, 0),
+  assert_near('fine tick up', fin_round_to_tick(10.000000002, 1e-8, 'up'), 10.00000001, 1e-15),
+  assert_near('fine tick down', fin_round_to_tick(10.000000008, 1e-8, 'down'), 10, 0),
+  assert_near('fine tick negative', fin_round_to_tick(-10.000000002, 1e-8, 'down'), -10.00000001, 1e-15),
+  assert_near('small positive price up', fin_round_to_tick(1e-15, 0.01, 'up'), 0.01, 0),
+  assert_near('half tick nearest', fin_round_to_tick(1.005, 0.01), 1.01, 0),
+  assert_near('nonreciprocal grid', fin_round_to_tick(1.0, 0.010000000001, 'up'), 1.0000000001, 1e-15),
   assert_near('round to tick down', fin_round_to_tick(1.137, 0.01, 'down'), 1.13, 0),
   assert_near('round to tick up', fin_round_to_tick(1.131, 0.01, 'up'), 1.14, 0),
   assert_eq('discount rejects invalid simple base', fin_discount_factor(-1.0, 1.0, 'simple'), NULL),
@@ -739,6 +802,29 @@ SELECT
   assert_eq('to log return tiny', fin_to_log_return(1e-17), 1e-17),
   assert_eq('from log return tiny', fin_from_log_return(1e-17), 1e-17),
   assert_near('to log return small relative', fin_to_log_return(1e-10) / 9.9999999995e-11, 1.0, 1e-15);
+
+-- A two-unit change is representable at 1e16, but dividing first rounds the
+-- return to machine epsilon. Log returns also exist when the ratio overflows.
+SELECT
+  assert_near('adjacent price simple return', fin_simple_return(10000000000000002, 10000000000000000), 2e-16, 1e-30),
+  assert_near('adjacent price log return', fin_log_return(10000000000000002, 10000000000000000), 2e-16, 1e-30),
+  assert_near('large log return', fin_return(1e250, 1e-250, 'log'), 500 * ln(10), 1e-12),
+  assert_near('small log return', fin_log_return(1e-250, 1e250), -500 * ln(10), 1e-12),
+  assert_eq('opposite sign price levels', fin_simple_return(-1e308, 1e308), -2),
+  assert_eq('simple return infinite denominator', fin_simple_return(10, 'inf'::DOUBLE), NULL),
+  assert_eq('log return invalid numerator', fin_log_return('NaN'::DOUBLE, 10), NULL),
+  assert_eq('log return null', fin_log_return(10, NULL), NULL),
+  assert_eq('simple return null', fin_simple_return(NULL, 10), NULL),
+  assert_eq('to log total loss', fin_to_log_return(-1), NULL),
+  assert_eq('from log overflow', fin_from_log_return(1000), NULL),
+  assert_eq('from log negative infinity', fin_from_log_return('-inf'::DOUBLE), NULL);
+
+SELECT assert_near('ordered price return precision', fin_pct_change(x, ts), 2e-16, 1e-30)
+FROM (VALUES (2, 10000000000000002), (1, 10000000000000000)) t(ts,x);
+
+SELECT assert_eq('log return round trips across chunks', count(*) FILTER (
+  WHERE abs(fin_from_log_return(fin_to_log_return(r)) - r) <= 1e-15), count(r))
+FROM (SELECT CASE WHEN i % 13 <> 0 THEN sin(i) * 0.99 END AS r FROM range(10000) t(i));
 
 -- Long gain series compound in log space instead of overflowing DOUBLE wealth:
 -- 2000 returns of +100% and one -50% give log wealth 1999 ln 2 (wealth > 1e600).
@@ -2933,6 +3019,34 @@ FROM (VALUES (0.0,1.0),(10.0,2.0),(10.0,5.0),(20.0,3.0)) t(x,w);
 SELECT assert_near('weighted reversed ties same knots', fin_weighted_quantile(x,w,0.4), 10.0, 1e-12)
 FROM (VALUES (20.0,3.0),(10.0,5.0),(10.0,2.0),(0.0,1.0)) t(x,w);
 
+WITH weighted(g, x, w) AS (
+  VALUES (1, 30.0, 1.0), (1, 10.0, 2.0), (1, 20.0, 3.0),
+         (2, 8.0, 2.0), (2, 4.0, 1.0), (2, 15.0, 0.0),
+         (3, 1.0, 0.0)
+), results AS (
+  SELECT g, fin_weighted_quantile(x, w, 0.0) AS minimum,
+    fin_weighted_quantile(x, w, 1.0, 'higher') AS maximum
+  FROM weighted GROUP BY g
+)
+SELECT assert_true('weighted endpoint extrema per group', bool_and(coalesce(
+  (g = 1 AND minimum = 10.0 AND maximum = 30.0) OR
+  (g = 2 AND minimum = 4.0 AND maximum = 8.0) OR
+  (g = 3 AND minimum IS NULL AND maximum IS NULL), false)))
+FROM results;
+
+-- A filtered numeric batch can select different rows in each vector. Compare
+-- endpoints with ordinary extrema, including zero weights and NULL pairs.
+WITH sample AS (
+  SELECT i % 7 AS g, sin(i) AS x, (i % 5)::DOUBLE AS w
+  FROM range(10000) t(i) WHERE i % 3 <> 0
+)
+SELECT g,
+  assert_eq('filtered weighted minimum', fin_weighted_quantile(x,w,0), min(x) FILTER (WHERE w>0)),
+  assert_eq('filtered weighted maximum', fin_weighted_quantile(x,w,1), max(x) FILTER (WHERE w>0)),
+  assert_eq('constant weight minimum', fin_weighted_quantile(x,1,0), min(x)),
+  assert_eq('nullable weighted maximum', fin_weighted_quantile(x,nullif(w,0),1), max(x) FILTER (WHERE w>0))
+FROM sample GROUP BY g;
+
 WITH observations AS (
   SELECT i, CASE WHEN i = 9 THEN 1.0 ELSE 0.0 END AS x FROM range(10) t(i)
 )
@@ -4856,7 +4970,48 @@ FROM range(1, 41) t(i);
 CREATE MACRO gold_macro_window_bad(win, grp) AS
   CASE WHEN win IS NULL AND grp IS NULL THEN false WHEN win IS NULL OR grp IS NULL THEN true
   ELSE abs(win - grp) > 1e-12 * greatest(1, abs(grp)) END;
+-- Compute all grouped reference values in a single join. Separate correlated
+-- subqueries produce a deep plan that is expensive to verify in debug builds.
+WITH grouped_frames AS (
+  SELECT t.i,
+    fin_kahan_sum(r) AS g_kahan,
+    fin_stable_mean(r) AS g_mean,
+    fin_stable_cov(r, b) AS g_cov,
+    fin_realized_corr(r, b) AS g_corr,
+    fin_upside_deviation(r, 0.05) AS g_up,
+    fin_semivariance(r, 0.05) AS g_semi,
+    fin_tracking_error(r, b) AS g_te,
+    fin_active_return(r, b) AS g_active,
+    fin_hit_ratio(r, 0.05) AS g_hit,
+    fin_win_rate(r) AS g_win,
+    fin_realized_variance(r) AS g_rv,
+    fin_realized_vol(r) AS g_rvol,
+    fin_parkinson_vol(hi, lo) AS g_park,
+    fin_vol_of_vol(abs(r)) AS g_vov
+  FROM (SELECT i FROM gold_macro_window) t
+  JOIN gold_macro_window g ON g.i BETWEEN t.i - 4 AND t.i
+  GROUP BY t.i
+), window_frames AS (
+  SELECT i,
+    fin_kahan_sum(r) OVER w AS w_kahan,
+    fin_stable_mean(r) OVER w AS w_mean,
+    fin_stable_cov(r, b) OVER w AS w_cov,
+    fin_realized_corr(r, b) OVER w AS w_corr,
+    fin_upside_deviation(r, 0.05) OVER w AS w_up,
+    fin_semivariance(r, 0.05) OVER w AS w_semi,
+    fin_tracking_error(r, b) OVER w AS w_te,
+    fin_active_return(r, b) OVER w AS w_active,
+    fin_hit_ratio(r, 0.05) OVER w AS w_hit,
+    fin_win_rate(r) OVER w AS w_win,
+    fin_realized_variance(r) OVER w AS w_rv,
+    fin_realized_vol(r) OVER w AS w_rvol,
+    fin_parkinson_vol(hi, lo) OVER w AS w_park,
+    fin_vol_of_vol(abs(r)) OVER w AS w_vov
+  FROM gold_macro_window
+  WINDOW w AS (ORDER BY i ROWS BETWEEN 4 PRECEDING AND CURRENT ROW)
+)
 SELECT
+  assert_eq('all macro frames compared', count(*), 40::BIGINT),
   assert_eq('macro windows match grouped frames', count(*) FILTER (WHERE
     gold_macro_window_bad(w_kahan, g_kahan) OR gold_macro_window_bad(w_mean, g_mean)
     OR gold_macro_window_bad(w_cov, g_cov) OR gold_macro_window_bad(w_corr, g_corr)
@@ -4867,25 +5022,7 @@ SELECT
     OR gold_macro_window_bad(w_park, g_park) OR gold_macro_window_bad(w_vov, g_vov)), 0::BIGINT),
   assert_eq('macro window frame with inf is null', count(*) FILTER (WHERE i BETWEEN 17 AND 21 AND w_mean IS NOT NULL), 0::BIGINT),
   assert_eq('macro window frames without inf are set', count(*) FILTER (WHERE i > 21 AND w_mean IS NULL), 0::BIGINT)
-FROM (
-  SELECT i,
-    fin_kahan_sum(r) OVER w AS w_kahan, (SELECT fin_kahan_sum(r) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_kahan,
-    fin_stable_mean(r) OVER w AS w_mean, (SELECT fin_stable_mean(r) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_mean,
-    fin_stable_cov(r, b) OVER w AS w_cov, (SELECT fin_stable_cov(r, b) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_cov,
-    fin_realized_corr(r, b) OVER w AS w_corr, (SELECT fin_realized_corr(r, b) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_corr,
-    fin_upside_deviation(r, 0.05) OVER w AS w_up, (SELECT fin_upside_deviation(r, 0.05) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_up,
-    fin_semivariance(r, 0.05) OVER w AS w_semi, (SELECT fin_semivariance(r, 0.05) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_semi,
-    fin_tracking_error(r, b) OVER w AS w_te, (SELECT fin_tracking_error(r, b) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_te,
-    fin_active_return(r, b) OVER w AS w_active, (SELECT fin_active_return(r, b) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_active,
-    fin_hit_ratio(r, 0.05) OVER w AS w_hit, (SELECT fin_hit_ratio(r, 0.05) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_hit,
-    fin_win_rate(r) OVER w AS w_win, (SELECT fin_win_rate(r) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_win,
-    fin_realized_variance(r) OVER w AS w_rv, (SELECT fin_realized_variance(r) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_rv,
-    fin_realized_vol(r) OVER w AS w_rvol, (SELECT fin_realized_vol(r) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_rvol,
-    fin_parkinson_vol(hi, lo) OVER w AS w_park, (SELECT fin_parkinson_vol(hi, lo) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_park,
-    fin_vol_of_vol(abs(r)) OVER w AS w_vov, (SELECT fin_vol_of_vol(abs(r)) FROM gold_macro_window g WHERE g.i BETWEEN t.i - 4 AND t.i) AS g_vov
-  FROM gold_macro_window t
-  WINDOW w AS (ORDER BY i ROWS BETWEEN 4 PRECEDING AND CURRENT ROW)
-);
+FROM window_frames JOIN grouped_frames USING (i);
 
 -- Third repository sweep regressions.
 -- First/last-by-key helpers keep nanosecond and wide integer keys exact.

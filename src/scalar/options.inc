@@ -193,7 +193,7 @@ static void BSMThetaFunction(DataChunk &args, ExpressionState &state, Vector &re
 	ConfigArg<double> unit(args, extra, ParseThetaScale, 1.0);
 	ExecuteOption(args, state, result, [&](const OptionRow &o, const PreparedInputs &input, idx_t row, idx_t) {
 		BSMKernel k;
-		return MakeBSMKernel(o, k) ? BSMThetaFromKernel(o.call, k) * unit.Get(input, row) : FIN_NAN;
+		return MakeBSMKernel(o, k) ? BSMThetaFromKernel({o.call, k}, k) * unit.Get(input, row) : FIN_NAN;
 	});
 }
 
@@ -202,7 +202,8 @@ static void BSMRhoFunction(DataChunk &args, ExpressionState &state, Vector &resu
 	ConfigArg<double> unit(args, extra, ParseVegaRhoScale, 1.0);
 	ExecuteOption(args, state, result, [&](const OptionRow &o, const PreparedInputs &input, idx_t row, idx_t) {
 		BSMKernel k;
-		return MakeBSMKernel(o, k) ? BSMRhoFromKernel(o.call, k) * unit.Get(input, row) : FIN_NAN;
+		return MakeBSMKernel(o, k) ? BSMRhoFromKernel(SignedNormalCDF(o.call, k.d2), k) * unit.Get(input, row)
+		                           : FIN_NAN;
 	});
 }
 
@@ -275,8 +276,9 @@ static void BSMGreeksFunction(DataChunk &args, ExpressionState &state, Vector &r
 		if (!reader.Read(input, row, o) || !MakeBSMKernel(o, k)) {
 			return false;
 		}
-		v = {BSMDeltaFromKernel(o.call, k), BSMGammaFromKernel(k), BSMVegaFromKernel(k), BSMThetaFromKernel(o.call, k),
-		     BSMRhoFromKernel(o.call, k)};
+		BSMProbabilities p(o.call, k);
+		v = {k.df_dividend * p.signed_d1, BSMGammaFromKernel(k), BSMVegaFromKernel(k), BSMThetaFromKernel(p, k),
+		     BSMRhoFromKernel(p.signed_d2, k)};
 		return true;
 	});
 }
@@ -289,14 +291,15 @@ static void BSMAllFunction(DataChunk &args, ExpressionState &state, Vector &resu
 		if (!reader.Read(input, row, o) || !MakeBSMKernel(o, k)) {
 			return false;
 		}
-		double price = BSMPriceFromKernel(o.call, k);
+		BSMProbabilities p(o.call, k);
+		double price = BSMPriceFromKernel(p, k);
 		double intrinsic = OptionPayoff(o.call, k.spot, k.strike);
 		v = {price,
-		     BSMDeltaFromKernel(o.call, k),
+		     k.df_dividend * p.signed_d1,
 		     BSMGammaFromKernel(k),
 		     BSMVegaFromKernel(k),
-		     BSMThetaFromKernel(o.call, k),
-		     BSMRhoFromKernel(o.call, k),
+		     BSMThetaFromKernel(p, k),
+		     BSMRhoFromKernel(p.signed_d2, k),
 		     k.d1,
 		     k.d2,
 		     intrinsic,
