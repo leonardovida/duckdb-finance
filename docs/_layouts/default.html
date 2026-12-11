@@ -47,10 +47,11 @@
 
       <main class="content" id="content">
         {% if page.reference_search %}
-          <div class="reference-toolbar" role="search">
+          <div class="reference-toolbar" role="search" data-examples="{{ '/function_examples.sql' | relative_url }}">
             <label for="function-filter">Search function reference</label>
-            <input id="function-filter" type="search" placeholder="Filter by name, purpose, input, or return type" autocomplete="off">
+            <input id="function-filter" type="search" placeholder="Try bond duration or implied vol" autocomplete="off">
             <span data-reference-count aria-live="polite"></span>
+            <button type="button" data-clear-filter hidden>Clear</button>
           </div>
         {% endif %}
         {{ content }}

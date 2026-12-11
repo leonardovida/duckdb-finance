@@ -20,13 +20,12 @@ LOAD finance;
 ```sql
 -- After loading finance:
 
-SELECT
-  fin_bsm_price(spec) AS price,
-  (fin_bsm_greeks(spec)).delta AS delta,
-  fin_bsm_implied_vol('call', 10.450583572185565, 100, 100, 1, 0.05) AS iv
-FROM (
-  SELECT fin_option_spec('call', 100, 100, 1, 0.05, 0.20) AS spec
-);
+WITH priced AS (
+  SELECT fin_bsm_all('call', 100, 100, 1, 0.05, 0.20) AS option_risk
+)
+SELECT option_risk.price, option_risk.delta,
+       fin_bsm_implied_vol('call', option_risk.price, 100, 100, 1, 0.05) AS iv
+FROM priced;
 ```
 
 ## Why It Exists
@@ -60,20 +59,29 @@ Community Extensions or use a source build for local development.
    SELECT fin_version();
    ```
 
-2. Price a call option and return its first-order Greeks.
+2. Price a live call and return its Greeks in one calculation.
 
    ```sql
-   SELECT
-     fin_bsm_price(spec) AS price,
-     (fin_bsm_greeks(spec)).delta AS delta,
-     (fin_bsm_greeks(spec)).vega AS vega
+   SELECT risk.price, risk.delta, risk.vega
    FROM (
-     SELECT fin_option_spec('call', 100.0, 100.0, 1.0, 0.05, 0.20) AS spec
+     SELECT fin_bsm_all(fin_option_spec('call', 100, 100, 1, 0.05, 0.20)) AS risk
    );
    ```
 
-Expected result: scalar price and risk columns you can join, aggregate, test,
-or write into a DuckDB table like any other SQL result.
+Expect a price near 10.450584, delta near 0.636831 and raw vega near 37.524035.
+Use `fin_bsm_price` alone at expiry or zero volatility. The full set of Greeks
+is undefined there.
+
+The [searchable function reference](https://leonardovida.github.io/duckdb-finance/function-reference/)
+includes a runnable SQL example for every function. You can also find examples
+inside DuckDB after loading the extension.
+
+```sql
+SELECT DISTINCT function_name, description, examples[1] AS example_sql
+FROM duckdb_functions()
+WHERE starts_with(function_name, 'fin_bond_')
+ORDER BY function_name;
+```
 
 ## What Is Included
 

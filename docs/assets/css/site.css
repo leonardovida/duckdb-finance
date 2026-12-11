@@ -407,18 +407,93 @@ hr {
   margin: 40px 0;
 }
 
+.page-reference :is(tr, h2, h3) {
+  scroll-margin-top: 118px;
+}
+
+.page-reference tr:target {
+  background: #fff3cf;
+}
+
+.page-reference table,
+.page-reference tbody {
+  display: block;
+  width: 100%;
+  background: transparent;
+}
+
+.page-reference thead {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.page-reference tr {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-areas: "name purpose" "usage notes";
+  background: var(--panel);
+  border: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+
+.page-reference td {
+  min-width: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-reference td:first-child {
+  grid-area: name;
+  font-weight: 700;
+}
+
+.page-reference td:nth-child(2) {
+  grid-area: usage;
+}
+
+.page-reference td:nth-child(3) {
+  grid-area: purpose;
+}
+
+.page-reference td:nth-child(4) {
+  grid-area: notes;
+}
+
+.page-reference td:nth-child(odd) {
+  background: color-mix(in srgb, var(--line), transparent 70%);
+  color: var(--navy);
+}
+
+.page-reference details {
+  margin-top: 10px;
+}
+
+.page-reference summary {
+  color: var(--blue);
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.page-reference pre {
+  margin: 8px 0;
+  white-space: pre-wrap;
+}
+
 .reference-toolbar {
   align-items: end;
-  background: color-mix(in srgb, var(--panel), transparent 4%);
+  background: var(--panel);
   border: 1px solid var(--line);
   box-shadow: 0 12px 34px rgba(21, 26, 31, 0.06);
   display: grid;
   gap: 8px;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   margin: 0 0 26px;
   padding: 14px;
   position: sticky;
-  top: 84px;
+  top: 68px;
   z-index: 5;
 }
 
@@ -446,12 +521,25 @@ hr {
 }
 
 .reference-toolbar span {
+  align-self: center;
   color: var(--muted);
   font-size: 0.86rem;
   white-space: nowrap;
 }
 
-tr[hidden] {
+.reference-toolbar button {
+  align-self: stretch;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  color: var(--blue);
+  cursor: pointer;
+  font: inherit;
+  padding: 6px 12px;
+}
+
+.page-reference [hidden],
+.content.filtering > :not(.reference-toolbar, h3, table),
+.page-reference:has(.filtering) .toc a[data-level="2"] {
   display: none;
 }
 
@@ -549,12 +637,27 @@ tr[hidden] {
     grid-template-columns: 1fr;
   }
 
+  .page-reference :is(tr, h2, h3) {
+    scroll-margin-top: 142px;
+  }
+
+  .page-reference tr {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "name" "purpose" "usage" "notes";
+  }
+
+  .page-reference td {
+    padding: 8px 12px;
+  }
+
   .reference-toolbar {
-    grid-template-columns: 1fr;
-    position: static;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px;
   }
 
   .reference-toolbar span {
+    grid-column: 1 / -1;
+    grid-row: 3;
     white-space: normal;
   }
 

@@ -62,12 +62,17 @@ the repository checkout where the DuckDB shell is running.
 
 ## Repeatable Release Benchmarks
 
-Use `make benchmark` to build an optimized extension and run twenty-four
+Use `make benchmark` to build an optimized extension and run twenty-six
 representative workloads. It defaults to one million observations, four DuckDB
 threads, one warmup, and five measured repetitions per query. Solver and tree
 workloads use smaller subsets. Setup and loading are excluded from query timings.
 Results include the exact SQL, every timing, medians, and numerical outputs in
 `/tmp/duckdb-finance-benchmark.json`.
+
+When the CLI reports user and system time, the JSON also records their sum
+for each repetition and its median (`median_cpu_seconds`). This measures CPU
+work across all threads. Use `median_seconds` for elapsed time. With a matching
+baseline, `cpu_speedup` and `speedup` compare the respective medians.
 
 ```sh
 make benchmark BENCH_SCALE=0.25 BENCH_REPEATS=5 BENCH_OUTPUT=/tmp/finance-bench.json
@@ -95,13 +100,13 @@ execution; sorting or SQL macro expansion may dominate the native function.
 |---|---|---|
 | BSM/Black-76 IV | Starting volatility 0.2; absolute price tolerance `1e-8`; safeguarded solver. | Supply a quote-specific guess or a tolerance appropriate to price units. |
 | Bachelier IV | Automatic price/time-scaled guess; absolute price tolerance `1e-8`; safeguarded solver. | Explicit guesses use forward-price units, which differ from decimal lognormal volatility. |
-| IRR/XIRR | Guess 0.1, normalized cash flows, analytic derivative, bracket fallback. | Supply a guess to select a root when cash flows have multiple sign changes. |
+| IRR/XIRR | Two nonzero flows use a closed form. Other schedules use a 0.1 guess, normalized cash flows, an analytic derivative and a bracket fallback. | Supply a guess to select a root when cash flows have multiple sign changes. |
 | Regular bonds | Frequency 2, face 100; duration defaults to Macaulay years. | Match the coupon schedule; select `modified` for yield sensitivity. |
 | Binomial | 200 steps, European exercise, CRR, dividend yield 0. | Specify American exercise when relevant and test step convergence for the instrument. |
 | Curves | Linear interpolation and flat endpoint extrapolation. | Supply a model-specific curve externally for other interpolation/extrapolation rules. |
 | Weekday offsets | Offset 1; `(date, offset)` uses weekdays automatically. | Explicit offsets accept `BIGINT`; the calendar overload remains weekday based. Exchange holidays require an external calendar. |
 | Returns/risk | Decimal simple returns; annualization 252. | Use the actual observation frequency and explicitly select log returns when applicable. |
-| Weighted statistics | Population variance (`ddof=0`); linear weighted quantile. | Use the required weight interpretation and explicit degrees of freedom. |
+| Weighted statistics | Population variance (`ddof=0`) and linear weighted quantile. | Grouped weighted quantiles at 0 and 1 retain only the requested endpoint per group. Windows use a separate frame index. |
 | Robust statistics | Exact 5th/95th percentile bounds; historical CVaR confidence 0.95. | Choose bounds/confidence for the application. Cutoffs use selection rather than full sorting; summation is scaled and compensated. |
 | Ordered indicators | EMA period 20, seeded with the first observation; RSI period 14; EWMA lambda 0.94 and annualization 252. | Always define observation order; adjust periods and decay to sampling frequency. |
 | IV percentile | Fraction of prior observations strictly below the latest IV, excluding that latest observation from the denominator. | Use an explicitly bounded SQL window for rolling history; ties do not count as below. |
