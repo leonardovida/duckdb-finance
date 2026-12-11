@@ -62,7 +62,7 @@ the repository checkout where the DuckDB shell is running.
 
 ## Repeatable Release Benchmarks
 
-Use `make benchmark` to build an optimized extension and run twenty-six
+Use `make benchmark` to build an optimized extension and run twenty-nine
 representative workloads. It defaults to one million observations, four DuckDB
 threads, one warmup, and five measured repetitions per query. Solver and tree
 workloads use smaller subsets. Setup and loading are excluded from query timings.

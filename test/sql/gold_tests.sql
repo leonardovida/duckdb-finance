@@ -89,6 +89,8 @@ SELECT
               [DATE '2026-01-01', DATE '2025-01-01']), 0.25, 1e-12),
   assert_near('xirr zero padding', fin_xirr([0, -100, 90, 0],
               [DATE '1000-01-01', DATE '2025-01-01', DATE '2026-01-01', DATE '20000-01-01']), -0.1, 1e-12),
+  assert_near('xirr enormous ratio', fin_xirr([-1e-200, 0, 1e200],
+              [DATE '2000-01-01', DATE '2000-01-02', DATE '2000-01-01' + 146000]), 9.0, 1e-12),
   assert_eq('xirr null date', fin_xirr([-100, 0, 110], [DATE '2025-01-01', NULL, DATE '2026-01-01']), NULL),
   assert_eq('irr opposing signs without root', fin_irr([-100, 50, -100]), NULL),
   assert_eq('xirr invalid guess on unique root', fin_xirr([-100, 110],
@@ -221,6 +223,7 @@ SELECT
   assert_near('iv honors supplied guess', fin_bsm_implied_vol('call', 10.450583572185565, 100, 100, 1, 0.05, 0, 0.2, 1e-12, 1), 0.2, 1e-12),
   assert_eq('iv rejects unconverged solve', fin_bsm_implied_vol('call', 10.450583572185565, 100, 100, 1, 0.05, 0, 3.0, 1e-12, 1), NULL),
   assert_near('iv zero volatility', fin_bsm_implied_vol('call', fin_bsm_price('call', 110, 100, 1, 0.05, 0), 110, 100, 1, 0.05), 0.0, 1e-12),
+  assert_near('put iv discounted intrinsic', fin_bsm_implied_vol('put', fin_bsm_price('put', 90, 100, 2, -0.01, 0, 0.03), 90, 100, 2, -0.01, 0.03), 0.0, 1e-12),
   assert_eq('iv rejects negative guess', fin_bsm_implied_vol('call', 10.0, 100, 100, 1, 0.05, 0, -1), NULL),
   assert_eq('black76 iv upper bound', fin_black76_implied_vol('call', 100, 100, 100, 1, 0), NULL),
   assert_eq('black76 expired iv', fin_black76_implied_vol('call', 0, 100, 100, 0, 0), NULL),
@@ -792,6 +795,29 @@ SELECT
   assert_eq('to log return tiny', fin_to_log_return(1e-17), 1e-17),
   assert_eq('from log return tiny', fin_from_log_return(1e-17), 1e-17),
   assert_near('to log return small relative', fin_to_log_return(1e-10) / 9.9999999995e-11, 1.0, 1e-15);
+
+-- A two-unit change is representable at 1e16, but dividing first rounds the
+-- return to machine epsilon. Log returns also exist when the ratio overflows.
+SELECT
+  assert_near('adjacent price simple return', fin_simple_return(10000000000000002, 10000000000000000), 2e-16, 1e-30),
+  assert_near('adjacent price log return', fin_log_return(10000000000000002, 10000000000000000), 2e-16, 1e-30),
+  assert_near('large log return', fin_return(1e250, 1e-250, 'log'), 500 * ln(10), 1e-12),
+  assert_near('small log return', fin_log_return(1e-250, 1e250), -500 * ln(10), 1e-12),
+  assert_eq('opposite sign price levels', fin_simple_return(-1e308, 1e308), -2),
+  assert_eq('simple return infinite denominator', fin_simple_return(10, 'inf'::DOUBLE), NULL),
+  assert_eq('log return invalid numerator', fin_log_return('NaN'::DOUBLE, 10), NULL),
+  assert_eq('log return null', fin_log_return(10, NULL), NULL),
+  assert_eq('simple return null', fin_simple_return(NULL, 10), NULL),
+  assert_eq('to log total loss', fin_to_log_return(-1), NULL),
+  assert_eq('from log overflow', fin_from_log_return(1000), NULL),
+  assert_eq('from log negative infinity', fin_from_log_return('-inf'::DOUBLE), NULL);
+
+SELECT assert_near('ordered price return precision', fin_pct_change(x, ts), 2e-16, 1e-30)
+FROM (VALUES (2, 10000000000000002), (1, 10000000000000000)) t(ts,x);
+
+SELECT assert_eq('log return round trips across chunks', count(*) FILTER (
+  WHERE abs(fin_from_log_return(fin_to_log_return(r)) - r) <= 1e-15), count(r))
+FROM (SELECT CASE WHEN i % 13 <> 0 THEN sin(i) * 0.99 END AS r FROM range(10000) t(i));
 
 -- Long gain series compound in log space instead of overflowing DOUBLE wealth:
 -- 2000 returns of +100% and one -50% give log wealth 1999 ln 2 (wealth > 1e600).

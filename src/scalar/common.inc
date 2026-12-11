@@ -2011,28 +2011,26 @@ static double BSMImpliedVol(const OptionRow &o, double price, double guess, doub
 	if (!ValidBSMInputs(base) || !(o.ttm > 0.0) || !IsFinite(price) || !(price >= 0.0)) {
 		return FIN_NAN;
 	}
-	double upper_bound = o.call ? o.spot * std::exp(-o.dividend_yield * o.ttm) : o.strike * std::exp(-o.rate * o.ttm);
-	if (!IsFinite(upper_bound) || !(price < upper_bound)) {
+	// Only the normal probabilities and density vary with volatility.
+	const double spot_pv = o.spot * std::exp(-o.dividend_yield * o.ttm);
+	const double strike_pv = o.strike * std::exp(-o.rate * o.ttm);
+	if (!IsFinite(spot_pv) || !IsFinite(strike_pv) || !(price < (o.call ? spot_pv : strike_pv))) {
 		return FIN_NAN;
 	}
-	BSMKernel kernel;
-	OptionRow unit = o;
-	unit.vol = 1.0;
-	if (!MakeBSMKernel(unit, kernel)) {
-		return FIN_NAN;
-	}
+	const double root_time = std::sqrt(o.ttm);
 	const double log_moneyness = std::log(o.spot / o.strike) + (o.rate - o.dividend_yield) * o.ttm;
+	if (!IsFinite(log_moneyness)) {
+		return FIN_NAN;
+	}
 	return ImpliedVolSolve(
 	    [&](double vol) {
 		    if (vol == 0.0) {
-			    return std::make_pair(BSMPrice(base), 0.0);
+			    return std::make_pair(OptionPayoff(o.call, spot_pv, strike_pv), 0.0);
 		    }
-		    kernel.vol = vol;
-		    kernel.st = vol * kernel.sqrt_ttm;
-		    kernel.d1 = log_moneyness / kernel.st + 0.5 * kernel.st;
-		    kernel.d2 = kernel.d1 - kernel.st;
-		    kernel.pdf_d1 = NormPDF(kernel.d1);
-		    return std::make_pair(BSMPriceFromKernel({o.call, kernel}, kernel), BSMVegaFromKernel(kernel));
+		    double st = vol * root_time;
+		    double d1 = log_moneyness / st + 0.5 * st;
+		    double value = spot_pv * SignedNormalCDF(o.call, d1) - strike_pv * SignedNormalCDF(o.call, d1 - st);
+		    return std::make_pair(value, spot_pv * NormPDF(d1) * root_time);
 	    },
 	    // The absolute price tolerance shrinks with the underlying so low-priced instruments (sub-unit FX,
 	    // penny stocks) are not accepted while the volatility is still visibly off.

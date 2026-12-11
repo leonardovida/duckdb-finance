@@ -1,3 +1,48 @@
+// Keep the public SQL macros and their named arguments. DuckDB's vector
+// executors propagate NULLs and specialize flat and constant inputs.
+static void Log1pFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	UnaryExecutor::Execute<double, double>(args.data[0], result, args.size(), [](double r) -> optional<double> {
+		if (!IsFinite(r) || r <= -1.0) {
+			return nullopt;
+		}
+		return std::log1p(r);
+	});
+}
+
+static void Expm1Function(DataChunk &args, ExpressionState &, Vector &result) {
+	UnaryExecutor::Execute<double, double>(args.data[0], result, args.size(), [](double r) -> optional<double> {
+		double value = std::expm1(r);
+		if (!IsFinite(r) || !IsFinite(value)) {
+			return nullopt;
+		}
+		return value;
+	});
+}
+
+template <bool LOG_RETURN>
+static void PriceReturnFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	BinaryExecutor::Execute<double, double, double>(
+	    args.data[0], args.data[1], result, args.size(), [](double price, double previous) -> optional<double> {
+		    if (!IsFinite(price) || !IsFinite(previous) || previous == 0.0) {
+			    return nullopt;
+		    }
+		    if (LOG_RETURN) {
+			    if (price <= 0.0 || previous <= 0.0) {
+				    return nullopt;
+			    }
+			    return LogRatio(price, previous);
+		    }
+		    // Subtract nearby levels before dividing. For opposite signs a
+		    // subtraction could overflow even when the ratio is representable.
+		    double value = std::signbit(price) == std::signbit(previous) ? (price - previous) / previous
+		                                                                : price / previous - 1.0;
+		    if (!IsFinite(value)) {
+			    return nullopt;
+		    }
+		    return value;
+	    });
+}
+
 static void YearFracFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	ConfigArg<DayCount> day_count(args, 2, ParseDayCountNoPeriod, DayCount::ACT_365F);
 	ExecuteDouble(args, result, [&](const PreparedInputs &input, idx_t row) {
@@ -225,7 +270,7 @@ static double XIRR(const double *cf, const list_entry_t &entry, const date_t *da
 			if (count == 0) {
 				start = day;
 			}
-			flows[count++] = {(day - start) / 365.0, amount / scale};
+			flows[count++] = {(day - start) / 365.0, amount};
 		}
 		flows.resize(count);
 		if (count == 2) {
@@ -245,8 +290,12 @@ static double XIRR(const double *cf, const list_entry_t &entry, const date_t *da
 		}
 		for (auto &flow : flows) {
 			flow.time = (flow.time - start) / 365.0;
-			flow.amount /= scale;
 		}
+	}
+	// Do not scale before the two-payment closed form. The smaller flow
+	// could underflow even though the annualized rate is representable.
+	for (auto &flow : flows) {
+		flow.amount /= scale;
 	}
 	return SolveRate(
 	    [&](double rate) {

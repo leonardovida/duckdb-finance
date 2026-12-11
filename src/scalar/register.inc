@@ -1,6 +1,12 @@
 void RegisterFinanceScalars(ExtensionLoader &loader) {
 	FinanceRegisterFunction(loader, ScalarFunction(FinanceFunctionName("fin_version"), {}, FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceVersionFunction));
 
+	const auto double_type = FinanceLogicalType(LogicalTypeId::DOUBLE);
+	AddScalar(loader, "finance_log1p_internal", {double_type}, double_type, Log1pFunction);
+	AddScalar(loader, "finance_expm1_internal", {double_type}, double_type, Expm1Function);
+	AddScalar(loader, "finance_simple_return_internal", {double_type, double_type}, double_type, PriceReturnFunction<false>);
+	AddScalar(loader, "finance_log_return_internal", {double_type, double_type}, double_type, PriceReturnFunction<true>);
+
 	AddScalar(loader, "fin_norm_pdf", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), NormPDFFunction);
 	AddScalar(loader, "fin_norm_cdf", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), NormCDFFunction);
 	AddScalar(loader, "fin_norm_inv", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), NormInvFunction);
