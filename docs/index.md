@@ -6,16 +6,16 @@ permalink: /
 nav_order: 1
 ---
 
-# DuckDB Finance Extension
+# DuckDB Finance
 
-<p class="lead"><code>finance</code> is an out-of-tree DuckDB extension for quant developers, desk
-strategists, risk engineers, and finance users who want deterministic analytics
-close to their data.</p>
+<p class="lead">Price options, calculate drawdowns and measure portfolio risk in DuckDB.
+Each of the 383 functions runs locally on the inputs you supply.</p>
 
-The public API lives in the `fin_` namespace and uses ordinary DuckDB types:
-`DOUBLE`, `DATE`, `TIMESTAMP`, `VARCHAR`, `STRUCT`, `LIST`, and table results.
-It is built for local research, CI fixtures, scenario checks, desk sanity
-checks, and SQL-native portfolio analytics.
+<form class="catalog-search" action="{{ '/function-reference/' | relative_url }}" role="search">
+  <label for="catalog-query">Find a function or SQL example</label>
+  <input type="search" name="q" id="catalog-query" placeholder="Try implied vol or drawdown">
+  <button type="submit">Search</button>
+</form>
 
 Install it from DuckDB Community Extensions:
 
@@ -27,14 +27,12 @@ LOAD finance;
 ```sql
 -- After loading finance:
 
-SELECT
-  fin_bsm_price(spec) AS price,
-  (fin_bsm_greeks(spec)).delta AS delta,
-  fin_bsm_implied_vol('call', 10.45058357, 100, 100, 1, 0.05) AS implied_vol
-FROM (
-  SELECT fin_option_spec('call', 100, 100, 1, 0.05, 0.20) AS spec
-);
+SELECT risk.price, risk.delta, risk.vega / 100 AS vega_per_point
+FROM (SELECT fin_bsm_all('call', 100, 100, 1, 0.05, 0.20) AS risk);
 ```
+
+This one-year call has a strike of 100, a 5% rate and 20% volatility.
+Expect a price near 10.4506 and a delta near 0.6368.
 
 ## Explore The Docs
 

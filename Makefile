@@ -20,7 +20,7 @@ DUCKDB_EXTRA_CMAKE_VARIABLES ?= -DBUILD_EXTENSIONS=
 SQL_TEST_PREAMBLE = printf ".bail on\nLOAD '$(EXTENSION_PATH)';\n"
 SQL_TEST_CLI = "$(DUCKDB)" -no-agent -init /dev/null -unsigned
 
-.PHONY: debug release query test smoke smoke-quiet sqllogictest gold gold-quiet function-examples perf benchmark check-yaml check-docs check-docs-site check-tests check-perf-tests check-function-surface check-function-metadata check-function-catalog check-function-examples check-function-usability check-release-metadata check ci-static ci-duckdb-smoke ci-duckdb ci clean
+.PHONY: debug release query lookup test smoke smoke-quiet sqllogictest gold gold-quiet function-examples perf benchmark check-yaml check-docs check-docs-site check-tests check-perf-tests check-function-surface check-function-metadata check-function-catalog check-function-examples check-function-usability check-release-metadata check ci-static ci-duckdb-smoke ci-duckdb ci clean
 
 debug:
 	$(MAKE) -C $(DUCKDB_ROOT) debug EXTENSION_CONFIGS="$(EXTENSION_CONFIG)" EXTRA_CMAKE_VARIABLES="$(DUCKDB_EXTRA_CMAKE_VARIABLES)"
@@ -30,7 +30,11 @@ release:
 
 # Run one statement against the built extension: make query SQL="SELECT fin_version()"
 query: debug
-	@{ $(SQL_TEST_PREAMBLE); printf '%s\n' "$$SQL"; } | $(DUCKDB) -no-agent -unsigned
+	@{ $(SQL_TEST_PREAMBLE); printf '%s\n' "$$SQL"; } | $(SQL_TEST_CLI)
+
+# Search checked-in documentation without a DuckDB build or a network connection.
+lookup:
+	@python3 scripts/lookup_function.py "$$Q"
 
 smoke: debug
 	{ $(SQL_TEST_PREAMBLE); cat $(SMOKE_SQL); } | $(SQL_TEST_CLI)

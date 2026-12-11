@@ -24,7 +24,7 @@
       </button>
       <nav class="top-actions" aria-label="Repository links">
         <a href="{{ site.github_url }}">View on GitHub</a>
-        <a href="{{ site.github_url }}/blob/main/docs/function_reference.md">Source Docs</a>
+        <a href="{{ site.github_url }}/blob/main/docs/{{ page.path }}">Page source</a>
       </nav>
     </header>
 
@@ -47,12 +47,21 @@
 
       <main class="content" id="content">
         {% if page.reference_search %}
-          <div class="reference-toolbar" role="search" data-examples="{{ '/function_examples.sql' | relative_url }}">
+          <div class="reference-toolbar" role="search" data-catalog="{{ '/function_catalog.jsonl' | relative_url }}" hidden>
             <label for="function-filter">Search function reference</label>
             <input id="function-filter" type="search" placeholder="Try bond duration or implied vol" autocomplete="off">
+            <select id="function-kind" aria-label="Function kind" hidden>
+              <option value="">All kinds</option>
+              <option value="scalar">Scalar</option>
+              <option value="aggregate">Aggregate</option>
+              <option value="macro">Macro</option>
+              <option value="table">Table</option>
+            </select>
             <span data-reference-count aria-live="polite"></span>
             <button type="button" data-clear-filter hidden>Clear</button>
           </div>
+          <p data-no-matches hidden>No matches. Try a shorter name or clear the filters.</p>
+          <p data-catalog-unavailable hidden>Examples and kind filters are unavailable. <a href="{{ '/function_examples.sql' | relative_url }}">Open the SQL file</a> to browse examples.</p>
         {% endif %}
         {{ content }}
       </main>

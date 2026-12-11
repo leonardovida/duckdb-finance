@@ -26,6 +26,19 @@ Community extensions are built and signed by DuckDB's community extension CI and
 served from DuckDB's community extension endpoint. They can be disabled in
 locked-down environments with DuckDB's `allow_community_extensions` setting.
 
+To pick up a newer community build, start a fresh session and run
+
+```sql
+FORCE INSTALL finance FROM community;
+LOAD finance;
+SELECT version() AS duckdb_version, fin_version() AS finance_version;
+```
+
+The [community descriptor](https://github.com/duckdb/community-extensions/blob/main/extensions/finance/description.yml)
+selects one source revision. A GitHub release can precede the catalog update.
+The [community update guide](https://github.com/duckdb/community-extensions/blob/main/UPDATING.md#versioned-community-extension-installs)
+explains how to retain a specific build for reproducibility.
+
 ## Quack Server
 
 DuckDB 2.0 can serve a database to other DuckDB processes over the

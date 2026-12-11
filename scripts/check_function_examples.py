@@ -49,8 +49,8 @@ def static_errors(examples: list[FunctionExample]) -> list[str]:
     return errors
 
 
-def run_example(duckdb: str, extension: str, example: FunctionExample) -> str | None:
-    script = f".bail on\nLOAD {sql_literal(extension)};\n.mode csv\n.headers on\n{example.sql}\n"
+def run_sql(duckdb: str, extension: str, sql: str) -> str | None:
+    script = f".bail on\nLOAD {sql_literal(extension)};\n.mode csv\n.headers on\n{sql}\n"
     try:
         process = subprocess.run(
             [*duckdb_cli(duckdb), ":memory:"], input=script, capture_output=True, text=True, timeout=120
@@ -64,6 +64,18 @@ def run_example(duckdb: str, extension: str, example: FunctionExample) -> str | 
     if len(output.splitlines()) < 2:
         return "returned no rows"
     return None
+
+
+def readme_queries(text: str) -> list[str]:
+    # Test the documented SQL with the local binary, without installing a
+    # different community version. Keep the version query in the first block.
+    blocks = re.findall(r"^```sql\s*\n(.*?)^```\s*$", text, re.M | re.S)
+    queries = []
+    for block in blocks:
+        sql = re.sub(r"^(?:INSTALL finance FROM community|LOAD finance);[ \t]*$", "", block, flags=re.M).strip()
+        if sql:
+            queries.append(sql)
+    return queries
 
 
 def catalog_errors(duckdb: str, extension: str, examples: list[FunctionExample]) -> list[str]:
@@ -114,7 +126,14 @@ def main() -> int:
     except ExampleError as error:
         print(f"{EXAMPLES.relative_to(ROOT)}: {error}")
         return 1
-    errors = [] if args.only else static_errors(examples)
+    errors = static_errors(examples)
+    if args.only:
+        unknown = set(args.only) - {example.name for example in examples}
+        if unknown:
+            parser.error(f"unknown functions: {', '.join(sorted(unknown))}")
+    readme = readme_queries((ROOT / "README.md").read_text(encoding="utf-8"))
+    if not readme or any(FORBIDDEN.search(query) for query in readme):
+        errors.append("README.md needs self-contained SQL examples")
     if errors:
         print("Function example problems:")
         for error in errors:
@@ -126,10 +145,14 @@ def main() -> int:
 
     selected = [example for example in examples if not args.only or example.name in args.only]
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        results = list(pool.map(lambda example: run_example(args.duckdb, args.extension, example), selected))
+        results = list(pool.map(lambda example: run_sql(args.duckdb, args.extension, example.sql), selected))
     failures = [(example, error) for example, error in zip(selected, results) if error]
     if not args.only:
         failures += [(None, error) for error in catalog_errors(args.duckdb, args.extension, examples)]
+        for index, query in enumerate(readme, start=1):
+            error = run_sql(args.duckdb, args.extension, query)
+            if error:
+                failures.append((None, f"README.md SQL block {index}: {error}"))
     if failures:
         print("Function example failures:")
         for example, error in failures:
@@ -138,7 +161,9 @@ def main() -> int:
             else:
                 print(f"  {example.name} (line {example.line}): {error}\n    {example.sql}")
         return 1
-    print(f"Executed {len(selected)} function examples; duckdb_functions() metadata matches.")
+    print(f"Executed {len(selected)} function examples.")
+    if not args.only:
+        print(f"Executed {len(readme)} README queries. duckdb_functions() metadata matches.")
     return 0
 
 
