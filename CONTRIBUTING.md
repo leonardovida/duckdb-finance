@@ -10,7 +10,7 @@ Clone DuckDB and this repository, then point `DUCKDB_ROOT` at the DuckDB
 checkout:
 
 ```sh
-git clone --branch v2.0.0 https://github.com/duckdb/duckdb.git /path/to/duckdb
+git clone --branch v2.0.1 https://github.com/duckdb/duckdb.git /path/to/duckdb
 git clone https://github.com/leonardovida/duckdb-finance.git /path/to/duckdb-finance
 cd /path/to/duckdb-finance
 ```
@@ -31,7 +31,10 @@ make check DUCKDB_ROOT=/path/to/duckdb
   calibration or network calls.
 - Add or update tests in `test/sql/gold_tests.sql` for behavior changes.
 - Keep fixtures small and focused in `test/sql/gold_dataset.sql`.
-- Update `docs/function_reference.md` when the callable function surface changes.
+- Update `docs/function_reference.md` and `docs/function_examples.sql` when the
+  callable function surface changes, then regenerate
+  `src/function_metadata.inc` and `docs/function_catalog.jsonl` (see
+  [AGENTS.md](AGENTS.md)).
 - Run `make check` before opening a pull request.
 
 ## Pull Request Checklist
