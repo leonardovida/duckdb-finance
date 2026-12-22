@@ -98,8 +98,8 @@ SELECT example FROM fin_help('fin_bond_price');
 Optional parameters have defaults and can be named in any combination, such as
 `fin_volatility(r, ddof := 0)`.
 
-> `fin_help` and skipping an earlier optional parameter need a build newer than
-> **0.3.4**. On 0.3.4, query `duckdb_functions()` for `parameters`,
+> `fin_help` and skipping an earlier optional parameter need **0.3.5** or
+> later. On 0.3.4, query `duckdb_functions()` for `parameters`,
 > `description` and `examples`, and name optional parameters from the left:
 > `fin_volatility(r, 252, ddof := 0)`.
 

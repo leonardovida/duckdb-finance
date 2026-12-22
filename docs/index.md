@@ -34,7 +34,7 @@ FROM (SELECT fin_bsm_all('call', 100, 100, 1, 0.05, 0.20) AS risk);
 This one-year call has a strike of 100, a 5% rate and 20% volatility.
 Expect a price near 10.4506 and a delta near 0.6368.
 
-Search the same reference from inside DuckDB (added after 0.3.4):
+Search the same reference from inside DuckDB (0.3.5 or later):
 
 ```sql
 SELECT name, signature, example FROM fin_help('implied volatility');

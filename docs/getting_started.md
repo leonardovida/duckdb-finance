@@ -128,7 +128,7 @@ collects the rows first.
 SELECT name, signature, example FROM fin_help('value at risk');
 ```
 
-`fin_help` was added after 0.3.4. In older versions, search the
+`fin_help` was added in 0.3.5. In older versions, search the
 [Function Reference]({{ '/function-reference/' | relative_url }}).
 
 ## When A Result Looks Wrong
