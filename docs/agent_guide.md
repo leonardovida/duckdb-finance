@@ -20,38 +20,47 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 383 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 384 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.
 
 ## Look Up A Function
 
-Use the loaded DuckDB catalog for exact overloads and types. Use the JSON
-catalog for the return contract, units, defaults and a self-contained query.
-When the two versions differ, target the version in the running session.
-
-**A DuckDB session with the extension loaded.** Ask the catalog:
+**A DuckDB session with the extension loaded.** Ask the extension, by name or
+by keywords. The best match comes first:
 
 ```sql
--- One function: parameters, description, runnable example
+-- One function: signature with defaults, contract, runnable example
+FROM fin_help('fin_bsm_price');
+
+-- Search by task
+SELECT name, kind, signature, description FROM fin_help('value at risk') LIMIT 5;
+
+-- Everything in one area
+SELECT name, signature FROM fin_help() WHERE category = 'Options And Volatility Models';
+```
+
+A misspelled name returns similar names. A question that no function matches
+in full returns the closest ones, so read the description before using a result.
+
+`fin_help` was added after 0.3.4. In older versions, or to see argument types,
+use DuckDB's catalog:
+
+```sql
 SELECT function_type, parameters, parameter_types, return_type, description, examples
 FROM duckdb_functions()
 WHERE function_name = 'fin_bsm_price';
-
--- Search by keyword
-SELECT DISTINCT function_name, function_type, description
-FROM duckdb_functions()
-WHERE function_name LIKE 'fin\_%' ESCAPE '\' AND description ILIKE '%drawdown%'
-ORDER BY function_name;
 ```
 
-**A repository checkout.** Query the catalog file. It has one JSON object per
-line with `name`, `kind`, `category`, `usage`, `parameters`, `purpose`,
-`returns`, `example`, and `source`:
+**A repository checkout.** `make lookup` searches the same entries without a
+build. The catalog file has one JSON object per line with `name`, `kind`,
+`category`, `usage`, `parameters`, `purpose`, `returns`, `keywords`, `example`,
+and `source`:
 
 ```sh
 make lookup Q="bond duration"
+python3 scripts/lookup_function.py fin_sharpe fin_var          # several functions in full
 python3 scripts/lookup_function.py fin_bsm_price --json
 rg '"name": "fin_bsm_price"' docs/function_catalog.jsonl
 rg -i 'drawdown' docs/function_catalog.jsonl | jq -r '[.name, .kind, .purpose] | @tsv'
@@ -71,9 +80,9 @@ rg -n 'fin_bsm_price\(' test/sql/gold_tests.sql
 [`function_catalog.jsonl`]({{ '/function_catalog.jsonl' | relative_url }}) and
 filter it, or use a direct link such as
 [`fin_bsm_all`]({{ '/function-reference/#fin_bsm_all' | relative_url }}).
-The JSON `parameters` field groups argument names by signature family.
-Native functions can accept shorter prefixes. Check the actual overloads
-in DuckDB before omitting any arguments.
+The JSON `parameters` field lists each signature with its defaults, for example
+`["r", "annualization := 252", "ddof := 1"]`. When the catalog and the running
+session differ in version, follow the session.
 
 Read the source (`source` in the catalog names the registering file) only when
 the reference row does not answer an edge-case question.
@@ -85,15 +94,16 @@ function is called.
 
 | Kind | Count | Call shape | Notes |
 |---|---|---|---|
-| `scalar` | 127 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. Optional trailing arguments are overloads. |
-| `aggregate` | 100 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. Optional trailing arguments are overloads. |
-| `macro` | 126 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Has real default values. Only the aggregate macros listed in the reference run over a window frame. |
-| `table` | 30 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
+| `scalar` | 127 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
+| `aggregate` | 100 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
+| `macro` | 126 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
+| `table` | 31 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
 
 ## Conventions That Apply Everywhere
 
 | Topic | Rule |
 |---|---|
+| Optional parameters | Have defaults. Name any subset: `fin_volatility(r, ddof := 0)`. |
 | Rates, returns, volatility, dividend yield | Decimals. `0.05` is 5%, `0.20` is 20% vol. |
 | Basis points | Only where the name says `bps` (`fin_bps`, `fin_from_bps`, `fin_spread_bps`). |
 | Time to expiry `ttm` | Year fraction. The caller converts dates with `fin_yearfrac`. |
@@ -137,11 +147,10 @@ the result.
    indicator is computed from the frame rows only, so recursive indicators
    (EMA, RSI, MACD, ATR, ADX) restart at the frame start. Use the running
    frame above for the standard series.
-5. **Skipping a middle argument by name.** Native functions resolve optional
-   arguments as overloads, so a named call must supply a prefix of the
-   parameter list: `fin_volatility(r, 252, ddof := 0)` binds,
-   `fin_volatility(r, ddof := 0)` does not. SQL macros have true defaults and
-   accept any subset.
+5. **Passing prices to a return function.** `fin_sharpe`, `fin_volatility`,
+   `fin_var` and the drawdown functions take decimal returns. Compute them
+   first with `fin_simple_return(close, lag(close) OVER (ORDER BY ts))`.
+   Technical indicators such as `fin_rsi` take prices.
 6. **Passing a relation where a name is expected.** Table functions such as
    `fin_normalize_returns`, `fin_tick_bars`, `fin_bootstrap_curve`, and
    `fin_portfolio_return_table` take the table or view name and its column
@@ -158,11 +167,20 @@ the result.
 10. **Old lambda syntax.** DuckDB 2.0 rejects `x -> x + 1` by default. Write
     `lambda x: x + 1` in `list_transform` and similar calls around `fin_*`
     results.
+11. **Passing rows to a list function.** `fin_npv`, `fin_irr`, `fin_xirr` and
+    the vector and portfolio functions are scalars that take lists. Collect
+    rows first: `fin_xirr(list(amount ORDER BY d), list(d ORDER BY d))`.
+12. **Naming the `lambda` parameter.** `lambda` is a reserved word in DuckDB
+    2.0, so quote it: `fin_ewma_vol(r, "lambda" := 0.97 ORDER BY ts)`.
+13. **Skipping an earlier optional argument on 0.3.4 or older.** Those versions
+    bind `fin_volatility(r, 252, ddof := 0)` but not
+    `fin_volatility(r, ddof := 0)`.
 
 ## Choose A Function
 
 | Task | Use |
 |---|---|
+| Find a function | `fin_help` |
 | Return between two prices | `fin_simple_return`, `fin_log_return` |
 | Compound a return series | `fin_total_return`, `fin_cagr` |
 | Risk-adjusted performance | `fin_sharpe`, `fin_sortino`, `fin_calmar`, `fin_omega_ratio` |

@@ -1,7 +1,7 @@
 # AGENTS.md
 
 This repository is an out-of-tree DuckDB extension named `finance`. It
-registers 383 SQL functions, all named `fin_*`, and targets DuckDB v2.0.1.
+registers 384 SQL functions, all named `fin_*`, and targets DuckDB v2.0.1.
 Work as a careful senior engineer: keep changes scoped, preserve existing user
 work, and verify behavior with DuckDB after edits.
 
@@ -14,6 +14,7 @@ Look a function up before reading source. `docs/function_reference.md` is
 about 190 KB; search it, do not read it whole.
 
 ```sh
+make lookup Q="bond duration"                           # ranked search by name or keywords; no build needed
 rg '"name": "fin_sharpe"' docs/function_catalog.jsonl   # kind, parameters, contract, example, source file
 rg '^\| `fin_sharpe` ' docs/function_reference.md       # the reference row (one row per function)
 rg -A3 '^-- fin_sharpe\b' docs/function_examples.sql    # the runnable example
@@ -40,7 +41,8 @@ subdirectory; edit the `.inc` file that owns a function family.
 | `test/sql/smoke_queries.sql` | Broad smoke coverage. |
 | `test/sql/smoke.test` | sqllogictest records, mainly expected errors. |
 | `docs/function_reference.md` | User-facing function reference: one table row per function. |
-| `docs/function_examples.sql` | One runnable example per function, plus native parameter names. |
+| `docs/function_examples.sql` | One runnable example per function, plus native parameter names and defaults. |
+| `scripts/function_keywords.py` | Extra search words for `fin_help` and `make lookup`. |
 | `docs/agent_guide.md`, `docs/llms.txt` | Entry points for agents that use the extension. |
 | `scripts/` | Static checks, generators, and SQL runners used by the Makefile. |
 | `history/` | Reports from earlier sweeps; not current documentation. |
@@ -49,8 +51,8 @@ Generated files. Do not edit them by hand; rerun the generator:
 
 | File | Generator | Inputs |
 |---|---|---|
-| `src/function_metadata.inc` | `python3 scripts/generate_function_metadata.py` | Reference purpose cells, examples, parameter names |
-| `docs/function_catalog.jsonl` | `python3 scripts/generate_function_catalog.py` | Reference rows, examples, macro parameter lists, registration sites |
+| `src/function_metadata.inc` | `python3 scripts/generate_function_metadata.py` | Reference rows, examples, native parameters and defaults, macro parameter lists, keywords |
+| `docs/function_catalog.jsonl` | `python3 scripts/generate_function_catalog.py` | The same, plus registration sites |
 
 ## Build And Test
 
@@ -70,7 +72,8 @@ git clone --depth 1 --branch v2.0.1 https://github.com/duckdb/duckdb.git ../duck
 | `make gold` | Runs the gold fixtures and assertions. | Yes |
 | `make sqllogictest` | Runs `test/sql/*.test` through the CLI. | Yes |
 | `make function-examples` | Runs every example and checks `duckdb_functions()` metadata. | Yes |
-| `make test` | Smoke, sqllogictest, gold, function examples, covariance example. | Yes |
+| `make check-function-defaults` | Checks that every documented default is what the function uses. | Yes |
+| `make test` | Smoke, sqllogictest, gold, function examples, defaults, covariance example. | Yes |
 | `make check` | `ci-static` checks, then `make test`, then the aggregate numerics check. | Yes |
 
 Every target accepts `DUCKDB_ROOT=/path/to/duckdb`.
@@ -96,6 +99,12 @@ Apple Silicon sanitizer warnings.
   documented parameter names (DuckDB 2.0 binds `name := value` natively) and
   are marked fallible (DuckDB 2.0 turns an error thrown by a non-fallible
   function into an internal error).
+- The header of an example in `docs/function_examples.sql` is the single source
+  of a native function's parameter names and defaults, for example
+  `-- fin_volatility(r, annualization := 252, ddof := 1)`. Register a scalar or
+  table function once with its full signature; the helpers add the defaults.
+  Register an aggregate for every argument count it has a kernel for. End the
+  header with `, /` when two signatures would be ambiguous with names.
 - Change argument types in a scalar `resolve_types` callback, not in `bind`:
   DuckDB 2.0 casts scalar arguments before calling `bind`.
 - Write SQL lambdas as `lambda x: ...`; DuckDB 2.0 rejects `x -> ...` by default.
@@ -123,10 +132,11 @@ Do every step; `make ci-static` fails when one is missing.
    return/notes (type, units, defaults, `NULL` and error behavior).
 4. Add or update exactly one self-contained example in
    `docs/function_examples.sql` (inline `VALUES`, `range()`, literals, or CTEs;
-   no fixture tables or files). Native functions list their parameter names in
-   the example header.
+   no fixture tables or files). Native functions list their parameter names
+   and defaults in the example header. Add search words to
+   `scripts/function_keywords.py` when users call it something else.
 5. Regenerate both generated files (see the table above). The purpose cell and
-   the example become the `duckdb_functions()` description and example.
+   the example become the `fin_help` and `duckdb_functions()` text.
 6. Update `docs/agent_guide.md` and `docs/llms.txt` when the function count or
    a convention they state changes.
 7. Run `make check`.

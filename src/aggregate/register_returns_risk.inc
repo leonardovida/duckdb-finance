@@ -123,8 +123,8 @@ static void RegisterReturnsRiskAggregates(ExtensionLoader &loader) {
 	    AggregateFunction::StateDestroy<QuantileSpreadState, QuantileSpreadOperation>);
 	quantile_spread_set.AddFunction(quantile_spread);
 	auto quantile_spread_buckets =
-	    TernaryDoubleAggregate<QuantileSpreadState, double, double, int32_t, QuantileSpreadWithBucketsOperation>(
-	        "fin_quantile_spread", DOUBLE, DOUBLE, FinanceLogicalType(LogicalTypeId::INTEGER));
+	    TernaryDoubleAggregate<QuantileSpreadState, double, double, int64_t, QuantileSpreadWithBucketsOperation>(
+	        "fin_quantile_spread", DOUBLE, DOUBLE, BIGINT);
 	quantile_spread_buckets.SetStateDestructorCallback(
 	    AggregateFunction::StateDestroy<QuantileSpreadState, QuantileSpreadWithBucketsOperation>);
 	quantile_spread_set.AddFunction(quantile_spread_buckets);

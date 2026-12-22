@@ -50,7 +50,7 @@ static unique_ptr<TableRef> PortfolioReturnTableBindReplace(ClientContext &conte
 	auto asset = SqlColumnArg(input, 1, function_name, "asset_col");
 	auto weight = SqlColumnArg(input, 2, function_name, "weight_col");
 	auto ret = SqlColumnArg(input, 3, function_name, "return_col");
-	auto date = input.inputs.size() == 5 ? SqlColumnArg(input, 4, function_name, "date_col") : string();
+	auto date = HasArgument(input, 4) ? SqlColumnArg(input, 4, function_name, "date_col") : string();
 	auto date_select = date.empty() ? string() : date + " AS __finance_date, ";
 	auto date_group = date.empty() ? string() : string("__finance_date, ");
 	auto date_output = date.empty() ? string() : "__finance_date AS " + date + ", ";
@@ -210,10 +210,8 @@ static unique_ptr<TableRef> CalendarBindReplace(ClientContext &context, TableFun
 	// Validate here so an unknown calendar names fin_calendar, not the generated fin_is_business_day call.
 	FinanceValidateCalendar(function_name, calendar_name);
 	auto calendar = SqlStringLiteral(calendar_name);
-	auto start_date = input.inputs.size() >= 2 ? SqlLiteral(RequireArgument(input, 1, function_name, "start_date"))
-	                                           : CurrentDateSql(context);
-	auto end_date =
-	    input.inputs.size() >= 3 ? SqlLiteral(RequireArgument(input, 2, function_name, "end_date")) : start_date;
+	auto start_date = HasArgument(input, 1) ? SqlLiteral(input.inputs[1]) : CurrentDateSql(context);
+	auto end_date = HasArgument(input, 2) ? SqlLiteral(input.inputs[2]) : start_date;
 	auto query = StringUtil::Format(
 	    "SELECT %s::VARCHAR AS calendar, CAST(generate_series AS DATE) AS date, "
 	    "fin_is_business_day(CAST(generate_series AS DATE), %s::VARCHAR) AS is_business_day, "
@@ -283,7 +281,7 @@ static unique_ptr<TableRef> FamaMacbethBindReplace(ClientContext &context, Table
 	}
 	terms += "]";
 	int64_t lags = -1;
-	if (input.inputs.size() >= 6 && !input.inputs[5].IsNull()) {
+	if (HasArgument(input, 5)) {
 		lags = RequireInteger(input.inputs[5], function_name, "lags");
 		if (lags < 0 || lags > 100000) {
 			throw InvalidInputException("%s: lags must be between 0 and 100000", function_name);

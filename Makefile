@@ -20,7 +20,7 @@ DUCKDB_EXTRA_CMAKE_VARIABLES ?= -DBUILD_EXTENSIONS=
 SQL_TEST_PREAMBLE = printf ".bail on\nLOAD '$(EXTENSION_PATH)';\n"
 SQL_TEST_CLI = "$(DUCKDB)" -no-agent -init /dev/null -unsigned
 
-.PHONY: debug release query lookup test smoke smoke-quiet sqllogictest gold gold-quiet function-examples perf benchmark check-yaml check-docs check-docs-site check-tests check-perf-tests check-function-surface check-function-metadata check-function-catalog check-function-examples check-function-usability check-release-metadata check ci-static ci-duckdb-smoke ci-duckdb ci clean
+.PHONY: debug release query lookup test smoke smoke-quiet sqllogictest gold gold-quiet function-examples check-function-defaults perf benchmark check-yaml check-docs check-docs-site check-tests check-perf-tests check-function-surface check-function-metadata check-function-catalog check-function-examples check-function-usability check-release-metadata check ci-static ci-duckdb-smoke ci-duckdb ci clean
 
 debug:
 	$(MAKE) -C $(DUCKDB_ROOT) debug EXTENSION_CONFIGS="$(EXTENSION_CONFIG)" EXTRA_CMAKE_VARIABLES="$(DUCKDB_EXTRA_CMAKE_VARIABLES)"
@@ -59,6 +59,10 @@ gold-quiet: debug
 function-examples: debug
 	python3 scripts/check_function_examples.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)"
 
+# Check that every documented default (`name := value`) is what the function uses when the argument is left out.
+check-function-defaults: debug
+	python3 scripts/check_function_defaults.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)"
+
 perf: debug
 	{ cat $(GOLD_DATASET_SQL); printf "\n"; cat $(GOLD_TEST_SQL); } > "$(GOLD_TRACE_SQL)"
 	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" --profile-output "$(PERF_OUTPUT)" "$(GOLD_TRACE_SQL)"
@@ -71,7 +75,7 @@ covariance-example: debug
 	{ cat examples/pairwise_covariance.sql; printf "\n"; cat test/sql/covariance_workflow_tests.sql; } > "$(COVARIANCE_TRACE_SQL)"
 	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" "$(COVARIANCE_TRACE_SQL)" >/dev/null
 
-test: smoke sqllogictest gold function-examples covariance-example
+test: smoke sqllogictest gold function-examples check-function-defaults covariance-example
 
 check-yaml:
 	ruby -e 'require "yaml"; Dir[".github/workflows/*.yml", ".github/ISSUE_TEMPLATE/*.yml"].each { |f| YAML.load_file(f); puts "ok #{f}" }'
@@ -120,7 +124,7 @@ ci-static: check-yaml check-docs check-docs-site check-tests check-perf-tests ch
 
 ci-duckdb-smoke: smoke-quiet
 
-ci-duckdb: gold-quiet sqllogictest check-aggregate-numerics function-examples covariance-example
+ci-duckdb: gold-quiet sqllogictest check-aggregate-numerics function-examples check-function-defaults covariance-example
 
 ci: ci-static ci-duckdb
 

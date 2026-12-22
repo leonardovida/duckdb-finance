@@ -185,9 +185,25 @@ SELECT fin_mid(ask := 101.0, bid := 99.0)
 ----
 100.0
 
-# Names select an overload; there are no defaults to skip over, and unknown or repeated names do not bind.
+# Any subset of the optional parameters can be named; the others keep their defaults.
+query R
+SELECT round(fin_volatility(r, ddof := 0, annualization := 1), 12) FROM (VALUES (0.01), (-0.02)) AS t(r)
+----
+0.015
+
+query I
+SELECT fin_volatility(r, ddof := 0) = fin_volatility(r, 252, 0) FROM (VALUES (0.01), (-0.02)) AS t(r)
+----
+true
+
+query I
+SELECT fin_next_business_day(DATE '2026-01-02', days := 2) = fin_next_business_day(DATE '2026-01-02', 2)
+----
+true
+
+# Unknown names do not bind.
 statement error
-SELECT fin_volatility(r, ddof := 0) FROM (VALUES (0.01), (-0.02)) AS t(r)
+SELECT fin_volatility(r, period := 5) FROM (VALUES (0.01), (-0.02)) AS t(r)
 ----
 No function matches the given name and argument types
 
@@ -803,3 +819,61 @@ statement error
 SELECT fin_excess_return(0.01, -1.5)
 ----
 fin_excess_return: annual rate must be finite and greater than -1
+
+# Errors name the function the caller used.
+statement error
+SELECT fin_money_to_cents(1, 'x')
+----
+fin_money_to_cents: unknown mode 'x'
+
+statement error
+SELECT fin_money_round(1e30)
+----
+fin_money_round: amount must be a number below 1e29
+
+statement error
+SELECT fin_money_to_cents(1e20)
+----
+fin_money_to_cents: amount does not fit into BIGINT cents
+
+statement error
+SELECT fin_cents_to_money(1e40)
+----
+fin_cents_to_money: cents must be a number below 1e38
+
+statement error
+SELECT fin_option_spec('x', 1, 1, 1, 1, 1)
+----
+fin_option_spec: unknown option kind 'x'
+
+statement error
+SELECT fin_option_spec('c', 1, 1, 1, 1, 1, exercise := 'z')
+----
+fin_option_spec: unknown exercise style 'z'
+
+statement error
+SELECT fin_option_spec_dates('x', 1, 1, DATE '2026-01-01', DATE '2027-01-01', 1, 1)
+----
+fin_option_spec_dates: unknown option kind 'x'
+
+statement error
+SELECT fin_rate_spec(0.05, 'periodic', 1e16)
+----
+fin_rate_spec: frequency must be a positive integer
+
+# A constant in place of the ordering column is a mistake: fin_calmar(r, 252) once ordered by 252.
+statement error
+SELECT fin_calmar(r, 252) FROM (VALUES (0.01), (-0.02)) AS t(r)
+----
+fin_calmar: ts must be the column that orders the returns
+
+statement error
+SELECT fin_recovery_factor(r, 1) FROM (VALUES (0.01), (-0.02)) AS t(r)
+----
+fin_recovery_factor: ts must be the column that orders the returns
+
+# A missing source column is reported as missing.
+statement error
+SELECT * FROM fin_normalize_ohlcv('(SELECT TIMESTAMP ''2026-01-01'' AS ts, 1 AS o)', 'ts', 'open', 'high', 'low', 'close', 'volume')
+----
+does not have a column named "open"

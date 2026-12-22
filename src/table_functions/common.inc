@@ -18,6 +18,11 @@ static const Value &RequireArgument(const TableFunctionBindInput &input, idx_t i
 	return value;
 }
 
+//! Whether an optional argument was given. Optional columns and settings default to NULL.
+static bool HasArgument(const TableFunctionBindInput &input, idx_t index) {
+	return index < input.inputs.size() && !input.inputs[index].IsNull();
+}
+
 static string RequireString(const Value &value, const string &function_name, const string &parameter) {
 	if (value.IsNull()) {
 		throw BinderException("%s: %s cannot be NULL", function_name, parameter);
@@ -162,6 +167,8 @@ static unique_ptr<TableRef> ParseSubquery(ClientContext &context, const string &
 	return make_uniq<SubqueryRef>(std::move(select_stmt));
 }
 
+//! Register a function that rewrites itself into SQL. Trailing parameters are optional when docs/function_examples.sql
+//! documents a default for them.
 static void RegisterBindReplace(ExtensionLoader &loader, const string &name, vector<LogicalType> args,
                                 table_function_bind_replace_t bind_replace,
                                 const vector<string> &named_varchar_parameters = {}) {
@@ -177,32 +184,10 @@ static void RegisterBindReplace(ExtensionLoader &loader, const string &name, vec
 	FinanceRegisterFunction(loader, std::move(function));
 }
 
-static void RegisterBindReplacePrefixes(ExtensionLoader &loader, const string &name, vector<LogicalType> required_args,
-                                        const vector<LogicalType> &optional_args,
-                                        table_function_bind_replace_t bind_replace,
-                                        const vector<string> &named_varchar_parameters = {}) {
-	for (idx_t optional_count = 0; optional_count <= optional_args.size(); optional_count++) {
-		auto args = required_args;
-		args.insert(args.end(), optional_args.begin(), optional_args.begin() + optional_count);
-		RegisterBindReplace(loader, name, std::move(args), bind_replace, named_varchar_parameters);
-	}
-}
-
-static void RegisterTableFunctionPrefixes(ExtensionLoader &loader, const string &name, vector<LogicalType> required_args,
-                                          const vector<LogicalType> &optional_args,
-                                          table_function_t function, table_function_bind_t bind,
-                                          table_function_init_global_t init) {
-	for (idx_t optional_count = 0; optional_count <= optional_args.size(); optional_count++) {
-		auto args = required_args;
-		args.insert(args.end(), optional_args.begin(), optional_args.begin() + optional_count);
-		FinanceRegisterFunction(loader, TableFunction(FinanceFunctionName(name), std::move(args), function, bind, init));
-	}
-}
-
 static void RegisterGridFunction(ExtensionLoader &loader, const string &name, table_function_bind_replace_t bind_replace) {
-	RegisterBindReplacePrefixes(loader, name,
-	                            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR),
-	                             FinanceLogicalType(LogicalTypeId::TIMESTAMP), FinanceLogicalType(LogicalTypeId::TIMESTAMP), FinanceLogicalType(LogicalTypeId::INTERVAL)},
-	                            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::INTERVAL)}, bind_replace,
-	                            {"asset_col", "seq_col"});
+	auto varchar = FinanceLogicalType(LogicalTypeId::VARCHAR);
+	auto timestamp = FinanceLogicalType(LogicalTypeId::TIMESTAMP);
+	auto interval = FinanceLogicalType(LogicalTypeId::INTERVAL);
+	RegisterBindReplace(loader, name, {varchar, varchar, varchar, timestamp, timestamp, interval, varchar, interval},
+	                    bind_replace, {"asset_col", "seq_col"});
 }

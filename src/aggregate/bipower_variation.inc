@@ -102,6 +102,9 @@ struct BipowerVariationOperation : public FinOperationDefaults {
 		}
 		constexpr double HALF_PI = 1.57079632679489661923;
 		target = HALF_PI * state.product_sum * state.annualization / static_cast<double>(state.count - 1);
+		if (!std::isfinite(target)) {
+			finalize_data.ReturnNull();
+		}
 	}
 
 	template <class STATE>

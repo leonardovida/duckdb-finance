@@ -3215,6 +3215,13 @@ static void AddDateOverloads(ScalarFunctionSet &set, const vector<LogicalType> &
 	set.AddFunction(std::move(scalar));
 }
 
+static void AddDateScalar(ExtensionLoader &loader, const string &name, const vector<LogicalType> &args, LogicalType ret,
+                          scalar_function_t func) {
+	ScalarFunctionSet set(FinanceFunctionName(name));
+	AddDateOverloads(set, args, std::move(ret), std::move(func));
+	FinanceRegisterFunction(loader, std::move(set));
+}
+
 //! Register a TIMESTAMP (wall-clock) overload plus a TIMESTAMPTZ (instant) variant of the first argument.
 static void AddInstantOverloads(ScalarFunctionSet &set, const vector<LogicalType> &args, LogicalType ret,
                                 scalar_function_t func) {
@@ -3229,26 +3236,17 @@ static void AddInstantOverloads(ScalarFunctionSet &set, const vector<LogicalType
 
 static LogicalType OptionSpecType();
 
-//! Register (kind, spot, strike, ttm, rate, vol[, optional...]) overloads plus option-spec overloads
-//! (spec[, spec_optional...]).
+//! Register the (kind, spot, strike, ttm, rate, vol, dividend_yield[, extra...]) and (option_spec[, extra...]) forms.
 static void RegisterOptionFunction(ExtensionLoader &loader, const string &name, scalar_function_t func,
-                                   const vector<LogicalType> &optional_args = {FinanceLogicalType(LogicalTypeId::DOUBLE)},
-                                   const vector<LogicalType> &spec_optional_args = {}) {
-	ScalarFunctionSet set(FinanceFunctionName(name));
-	vector<LogicalType> args = {
-	    FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	    FinanceLogicalType(LogicalTypeId::DOUBLE),  FinanceLogicalType(LogicalTypeId::DOUBLE),
-	    FinanceLogicalType(LogicalTypeId::DOUBLE),  FinanceLogicalType(LogicalTypeId::DOUBLE)};
-	AddOverload(set, args, FinanceLogicalType(LogicalTypeId::DOUBLE), func);
-	for (auto &optional_arg : optional_args) {
-		args.push_back(optional_arg);
-		AddOverload(set, args, FinanceLogicalType(LogicalTypeId::DOUBLE), func);
-	}
+                                   const vector<LogicalType> &extra_args = {},
+                                   const LogicalType &return_type = FinanceLogicalType(LogicalTypeId::DOUBLE)) {
+	vector<LogicalType> args(7, FinanceLogicalType(LogicalTypeId::DOUBLE));
+	args[0] = FinanceLogicalType(LogicalTypeId::VARCHAR);
+	args.insert(args.end(), extra_args.begin(), extra_args.end());
 	vector<LogicalType> spec_args = {OptionSpecType()};
-	AddOverload(set, spec_args, FinanceLogicalType(LogicalTypeId::DOUBLE), func);
-	for (auto &optional_arg : spec_optional_args) {
-		spec_args.push_back(optional_arg);
-		AddOverload(set, spec_args, FinanceLogicalType(LogicalTypeId::DOUBLE), func);
-	}
+	spec_args.insert(spec_args.end(), extra_args.begin(), extra_args.end());
+	ScalarFunctionSet set(FinanceFunctionName(name));
+	AddOverload(set, std::move(args), return_type, func);
+	AddOverload(set, std::move(spec_args), return_type, func);
 	FinanceRegisterFunction(loader, std::move(set));
 }

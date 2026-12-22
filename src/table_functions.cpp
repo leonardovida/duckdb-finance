@@ -37,6 +37,7 @@ namespace {
 #include "table_functions/analytics.inc"
 #include "table_functions/bars.inc"
 #include "table_functions/generators.inc"
+#include "table_functions/help.inc"
 
 } // namespace
 

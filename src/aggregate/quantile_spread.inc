@@ -1,6 +1,6 @@
 struct QuantileSpreadState {
 	vector<std::pair<double, double>> *values;
-	int32_t buckets;
+	int64_t buckets;
 	bool buckets_set;
 	bool invalid;
 	double scale;
@@ -18,7 +18,7 @@ struct QuantileSpreadOperation {
 
 	template <class STATE>
 	static void UpdateValue(STATE &state, double factor, double forward_return, double buckets = 5.0) {
-		auto bucket_count = static_cast<int32_t>(std::llround(buckets));
+		auto bucket_count = static_cast<int64_t>(std::llround(buckets));
 		if (bucket_count <= 1) {
 			throw InvalidInputException("fin_quantile_spread: buckets must be greater than 1");
 		}

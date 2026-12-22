@@ -30,7 +30,12 @@ static string NormalizedQuery(const string &canonical_select, const vector<strin
 	return "SELECT * EXCLUDE (__finance_pad) FROM (SELECT " + canonical_select +
 	       ", COLUMNS(lambda __finance_c: __finance_c = '__finance_pad' OR NOT list_contains([" +
 	       StringUtil::Join(names, ", ") + "], lower(__finance_c))) FROM (SELECT *, NULL AS __finance_pad FROM " +
-	       table + "))";
+	       table + ") AS __finance_source)";
+}
+
+//! A mapped source column. The qualifier keeps a missing column from binding to the canonical output of that name.
+static string SourceColumn(const string &name) {
+	return "__finance_source." + SqlIdentifier(name);
 }
 
 static string RequireColumnName(const TableFunctionBindInput &input, idx_t index, const string &function_name,
@@ -46,16 +51,16 @@ static unique_ptr<TableRef> NormalizeOhlcvBindReplace(ClientContext &context, Ta
 	auto table = SqlSourceArg(input, 0, function_name);
 	vector<string> parameters = {"ts_col", "open_col", "high_col", "low_col", "close_col", "volume_col", "asset_col"};
 	vector<string> consumed;
-	for (idx_t i = 1; i < input.inputs.size(); i++) {
+	const bool has_asset = HasArgument(input, 7);
+	for (idx_t i = 1; i < (has_asset ? 8 : 7); i++) {
 		consumed.push_back(RequireColumnName(input, i, function_name, parameters[i - 1]));
 	}
-	const bool has_asset = input.inputs.size() == 8;
-	auto asset = has_asset ? SqlIdentifier(consumed[6]) + "::VARCHAR" : "__finance_opt::VARCHAR";
+	auto asset = has_asset ? SourceColumn(consumed[6]) + "::VARCHAR" : "__finance_opt::VARCHAR";
 	auto canonical = StringUtil::Format(
 	    "%s::TIMESTAMP AS ts, %s AS asset_id, %s::DOUBLE AS open, %s::DOUBLE AS high, "
 	    "%s::DOUBLE AS low, %s::DOUBLE AS close, %s::DOUBLE AS volume",
-	    SqlIdentifier(consumed[0]), asset, SqlIdentifier(consumed[1]), SqlIdentifier(consumed[2]),
-	    SqlIdentifier(consumed[3]), SqlIdentifier(consumed[4]), SqlIdentifier(consumed[5]));
+	    SourceColumn(consumed[0]), asset, SourceColumn(consumed[1]), SourceColumn(consumed[2]),
+	    SourceColumn(consumed[3]), SourceColumn(consumed[4]), SourceColumn(consumed[5]));
 	auto query = NormalizedQuery(canonical, consumed, {"ts", "asset_id", "open", "high", "low", "close", "volume"},
 	                             table, has_asset ? "" : "asset_id", "CAST(NULL AS VARCHAR)");
 	return ParseSubquery(context, query);
@@ -69,7 +74,7 @@ static unique_ptr<TableRef> NormalizeReturnsBindReplace(ClientContext &context, 
 	auto asset = RequireColumnName(input, 2, function_name, "asset_col");
 	auto ret = RequireColumnName(input, 3, function_name, "return_col");
 	auto canonical = StringUtil::Format("%s::DATE AS date, %s::VARCHAR AS asset_id, %s::DOUBLE AS return_decimal",
-	                                    SqlIdentifier(date), SqlIdentifier(asset), SqlIdentifier(ret));
+	                                    SourceColumn(date), SourceColumn(asset), SourceColumn(ret));
 	auto query = NormalizedQuery(canonical, {date, asset, ret}, {"date", "asset_id", "return_decimal"}, table);
 	return ParseSubquery(context, query);
 }
@@ -83,18 +88,18 @@ static unique_ptr<TableRef> NormalizeOptionChainBindReplace(ClientContext &conte
 	vector<string> parameters = {"kind_col",           "underlying_price_col", "strike_col", "expiry_col",
 	                             "valuation_date_col", "rate_col",             "vol_col",    "dividend_yield_col"};
 	vector<string> consumed;
-	for (idx_t i = 1; i < input.inputs.size(); i++) {
+	const bool has_dividend_yield = HasArgument(input, 8);
+	for (idx_t i = 1; i < (has_dividend_yield ? 9 : 8); i++) {
 		consumed.push_back(RequireColumnName(input, i, function_name, parameters[i - 1]));
 	}
-	auto kind = SqlIdentifier(consumed[0]);
-	auto underlying = SqlIdentifier(consumed[1]);
-	auto strike = SqlIdentifier(consumed[2]);
-	auto expiry = SqlIdentifier(consumed[3]);
-	auto valuation = SqlIdentifier(consumed[4]);
-	auto rate = SqlIdentifier(consumed[5]);
-	auto vol = SqlIdentifier(consumed[6]);
-	const bool has_dividend_yield = input.inputs.size() == 9;
-	auto dividend_yield = has_dividend_yield ? SqlIdentifier(consumed[7]) : "__finance_opt";
+	auto kind = SourceColumn(consumed[0]);
+	auto underlying = SourceColumn(consumed[1]);
+	auto strike = SourceColumn(consumed[2]);
+	auto expiry = SourceColumn(consumed[3]);
+	auto valuation = SourceColumn(consumed[4]);
+	auto rate = SourceColumn(consumed[5]);
+	auto vol = SourceColumn(consumed[6]);
+	auto dividend_yield = has_dividend_yield ? SourceColumn(consumed[7]) : "__finance_opt";
 	auto canonical = StringUtil::Format(
 	    "fin_parse_option_kind(%s::VARCHAR) AS option_kind, %s::DOUBLE AS underlying_price, "
 	    "%s::DOUBLE AS strike_price, %s::DATE AS expiry_date, %s::DATE AS valuation_date, "

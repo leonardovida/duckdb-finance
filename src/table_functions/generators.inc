@@ -298,9 +298,8 @@ static unique_ptr<FunctionData> HRPWeightsBind(ClientContext &, TableFunctionBin
 	auto cov = ReadDoubleMatrixValue(RequireArgument(input, 0, function_name, "cov"), function_name, "cov");
 	ValidateCovarianceShape(cov, cov.size(), function_name);
 	ValidateSymmetric(cov, function_name);
-	RequireNonNullArguments(input, 1, function_name);
 	vector<string> labels;
-	if (input.inputs.size() >= 2) {
+	if (HasArgument(input, 1)) {
 		for (auto &label : ListValue::GetChildren(input.inputs[1])) {
 			labels.push_back(RequireString(label, function_name, "labels element"));
 		}

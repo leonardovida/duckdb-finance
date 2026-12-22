@@ -670,7 +670,7 @@ struct TechVpinOp {
 	TECH_NO_FIELDS
 	static const TechParamSpec *Params() {
 		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("buckets", 50),
-		                                      {"bucket_volume", 0.0, TechParamKind::REAL, 0.0, 1e300, true}};
+		                                      {"bucket_volume", 0.0, TechParamKind::REAL, 0.0, 1e300, false}};
 		return specs;
 	}
 	static void Validate(const char *name, const double *p) {

@@ -12,7 +12,8 @@ wide: true
 Use this page to choose the right functions for common finance tasks. Each
 example is intentionally small and assumes the extension is already loaded.
 
-For exact signatures, overloads, and return notes, use the
+For exact signatures, defaults, and return notes, run
+`FROM fin_help('fin_sharpe')` or use the
 [Function Reference]({{ '/function-reference/' | relative_url }}).
 
 ## Returns And Risk
@@ -43,9 +44,8 @@ SELECT d, fin_sharpe(r, 0.0, 252) OVER (ORDER BY d ROWS BETWEEN 251 PRECEDING AN
 FROM (VALUES (DATE '2026-01-02', 0.01), (DATE '2026-01-05', -0.02), (DATE '2026-01-06', 0.03)) AS t(d, r);
 ```
 
-Native aggregates take arguments by position or as `name := value`. Their
-optional arguments are overloads, so a named call must supply a prefix of the
-parameter list: `fin_sharpe(r, risk_free := 0.0, annualization := 252)`.
+Pass arguments by position or as `name := value`. Optional parameters have
+defaults, so monthly data needs only `fin_sharpe(r, annualization := 12)`.
 Order-dependent aggregates (drawdowns, GARCH,
 Yang-Zhang, IV rank) need `ORDER BY` inside the call or a window `ORDER BY`.
 

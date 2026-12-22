@@ -5183,3 +5183,64 @@ SELECT
   assert_eq('normalize option chain dividend placeholder', (SELECT dividend_yield FROM fin_normalize_option_chain(
     '(SELECT ''call'' AS cp, 100.0 AS s, 100.0 AS k, DATE ''2027-01-01'' AS e, DATE ''2026-01-01'' AS v, 0.05 AS r, 0.2 AS iv)',
     'cp', 's', 'k', 'e', 'v', 'r', 'iv')), 0.0);
+
+-- Any subset of the optional parameters can be named, in grouped, windowed, scalar, and table calls.
+SELECT
+  assert_near('named default subset aggregate', fin_volatility(r, ddof := 0), fin_volatility(r, 252, 0), 1e-15),
+  assert_near('named default subset skips the middle', fin_var(r, method := 'parametric'),
+    fin_var(r, 0.95, 'parametric', true), 1e-15),
+  assert_near('explicit defaults equal omitted defaults', fin_sharpe(r, risk_free := 0, annualization := 252),
+    fin_sharpe(r), 0.0),
+  assert_near('named default garch annualization', fin_garch11_forecast(r, 1e-6, 0.05, 0.9, annualization := 1 ORDER BY i),
+    fin_garch11_forecast(r, 1e-6, 0.05, 0.9, NULL, 1 ORDER BY i), 0.0),
+  assert_eq('named default indicator', fin_macd(100 + r, signal_period := 5 ORDER BY i),
+    fin_macd(100 + r, 12, 26, 5 ORDER BY i))
+FROM (SELECT i, sin(i * 1.7) / 50 AS r FROM range(80) t(i));
+SELECT assert_true('named default window', bool_and(a IS NOT DISTINCT FROM b))
+FROM (
+  SELECT fin_volatility(r, ddof := 0) OVER w AS a, fin_volatility(r, 252, 0) OVER w AS b
+  FROM (SELECT i, sin(i) / 50 AS r FROM range(40) t(i))
+  WINDOW w AS (ORDER BY i ROWS BETWEEN 9 PRECEDING AND CURRENT ROW)
+);
+SELECT
+  assert_near('named default scalar', fin_bond_price(0.05, 0.04, 5, face := 1000), fin_bond_price(0.05, 0.04, 5, 2, 1000), 0.0),
+  assert_eq('named default date scalar', fin_next_business_day(DATE '2026-01-02', days := 2), DATE '2026-01-06'),
+  assert_eq('positional days', fin_next_business_day(DATE '2026-01-02', 2), DATE '2026-01-06'),
+  assert_eq('named default timestamptz', fin_yearfrac(TIMESTAMP '2026-01-01', TIMESTAMP '2027-01-01'), 1.0);
+SELECT assert_near('named default table function', max(weight), 0.6, 1e-9)
+FROM fin_portfolio_optimize([0.1, 0.2], [[0.04, 0.01], [0.01, 0.09]], max_weight := 0.6);
+SELECT assert_near('mean_variance names the max_utility objective', max(abs(a.weight - b.weight)), 0.0, 1e-15)
+FROM fin_portfolio_optimize([0.1, 0.2], [[0.04, 0.01], [0.01, 0.09]], 'mean_variance') a
+JOIN fin_portfolio_optimize([0.1, 0.2], [[0.04, 0.01], [0.01, 0.09]], 'max_utility') b USING (asset_idx);
+
+-- fin_help searches the reference: an exact name, every word, a phrase, or a misspelled name.
+SELECT
+  assert_eq('help exact name', (SELECT count(*) FROM fin_help('fin_sharpe')), 1),
+  assert_eq('help signature shows defaults', (SELECT signature FROM fin_help('sharpe')),
+    'fin_sharpe(r, risk_free := 0, annualization := 252)'),
+  assert_eq('help phrase', (SELECT name FROM fin_help('value at risk') LIMIT 1), 'fin_var'),
+  assert_eq('help keyword', (SELECT name FROM fin_help('Yield to maturity') LIMIT 1), 'fin_bond_ytm'),
+  assert_eq('help misspelled name', (SELECT name FROM fin_help('fin_volatilty') LIMIT 1), 'fin_volatility'),
+  assert_eq('help without a match', (SELECT count(*) FROM fin_help('zzzqq')), 0),
+  assert_true('help lists every function', (SELECT count(*) FROM fin_help())
+    = (SELECT count(DISTINCT function_name) FROM duckdb_functions() WHERE starts_with(function_name, 'fin_')));
+
+-- Non-finite inputs and overflow give NULL.
+SELECT
+  assert_eq('gross return nan', fin_gross_return('nan'::DOUBLE), NULL),
+  assert_eq('excess return inf', fin_excess_return('inf'::DOUBLE, 0.01), NULL),
+  assert_eq('price from return nan', fin_price_from_return(100.0, 'nan'::DOUBLE), NULL),
+  assert_eq('parametric var nan', fin_parametric_var('nan'::DOUBLE, 0.1), NULL),
+  assert_eq('parametric cvar inf', fin_parametric_cvar(0.0, 'inf'::DOUBLE), NULL),
+  assert_eq('bipower variation overflow',
+    (SELECT fin_bipower_variation(x) FROM (VALUES (1e308), (-1e308), (1e308)) t(x)), NULL),
+  assert_eq('money round nan', fin_money_round('nan'::DOUBLE), NULL),
+  assert_eq('cents to money nan', fin_cents_to_money('nan'::DOUBLE), NULL),
+  assert_eq('money to cents inf', fin_money_to_cents('inf'::DOUBLE), NULL);
+
+-- Integer parameters accept BIGINT.
+SELECT
+  assert_eq('money round bigint scale', fin_money_round(1.23456, 3::BIGINT), 1.235),
+  assert_eq('cents to money bigint scale', fin_cents_to_money(12345, 3::BIGINT), 12.345),
+  assert_near('quantile spread bigint buckets', fin_quantile_spread(i::DOUBLE, i / 10.0, 4::BIGINT), 1.5, 1e-12)
+FROM range(20) t(i);

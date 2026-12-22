@@ -157,7 +157,7 @@ static GridSource BuildGridSource(const TableFunctionBindInput &input, const str
 static string GridSubquery(TableFunctionBindInput &input, GridKind kind) {
 	const string function_name = GridFunctionName(kind);
 	auto grid = GridSpecFromInputs(input, function_name);
-	if (input.inputs.size() >= 7 && !input.inputs[6].IsNull()) {
+	if (HasArgument(input, 6)) {
 		auto method = StringUtil::Lower(input.inputs[6].ToString());
 		StringUtil::Trim(method);
 		if (method != "last") {
@@ -165,7 +165,7 @@ static string GridSubquery(TableFunctionBindInput &input, GridKind kind) {
 		}
 	}
 	auto sampled_value = string("o.__finance_value");
-	if (input.inputs.size() >= 8 && !input.inputs[7].IsNull()) {
+	if (HasArgument(input, 7)) {
 		auto staleness = input.inputs[7].DefaultCastAs(LogicalType::INTERVAL).GetValue<interval_t>();
 		if (staleness.months < 0 || staleness.days < 0 || staleness.micros < 0) {
 			throw InvalidInputException("%s: staleness must be a non-negative interval", function_name);

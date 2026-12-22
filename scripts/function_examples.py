@@ -11,13 +11,28 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "docs" / "function_examples.sql"
 
 HEADER = re.compile(r"-- (fin_[a-z0-9_]+)(?:\((.*)\))?")
-PARAMETER = re.compile(r"([a-z_][a-z0-9_]*)(?::([A-Z][A-Z0-9_ ]*(?:\[\])*))?")
+# A default is NULL, a boolean, a number, or a quoted string without separators.
+PARAMETER = re.compile(
+    r"([a-z_][a-z0-9_]*)(?::([A-Z][A-Z0-9_ ]*(?:\[\])*))?"
+    r"(?: := (NULL|true|false|-?[0-9.]+(?:e-?[0-9]+)?|'[^',;=]+'))?"
+)
+
+
+@dataclass(frozen=True)
+class Parameter:
+    name: str
+    hint: str = ""
+    default: str = ""
+
+    def __str__(self) -> str:
+        typed = f"{self.name}:{self.hint}" if self.hint else self.name
+        return f"{typed} := {self.default}" if self.default else typed
 
 
 @dataclass(frozen=True)
 class FunctionExample:
     name: str
-    signatures: tuple[tuple[tuple[str, str], ...], ...]
+    signatures: tuple[tuple[Parameter, ...], ...]
     sql: str
     line: int
 
@@ -26,19 +41,29 @@ class ExampleError(ValueError):
     pass
 
 
-def parse_signature(text: str, line: int) -> tuple[tuple[str, str], ...]:
+def parse_signature(text: str, line: int) -> tuple[Parameter, ...]:
     text = text.strip()
     if not text:
         return ()
     parameters = []
-    for part in text.split(","):
+    parts = text.split(",")
+    # A trailing `/` makes the signature positional-only, as in Python.
+    positional_only = parts[-1].strip() == "/"
+    for part in parts[:-1] if positional_only else parts:
         match = PARAMETER.fullmatch(part.strip())
         if not match:
-            raise ExampleError(f"line {line}: invalid parameter {part.strip()!r} (use name or name:TYPE)")
-        parameters.append((match.group(1), match.group(2) or ""))
-    names = [name for name, _ in parameters]
+            raise ExampleError(
+                f"line {line}: invalid parameter {part.strip()!r} (use name, name:TYPE, or name := default)"
+            )
+        parameter = Parameter(match.group(1), match.group(2) or "", match.group(3) or "")
+        if parameters and parameters[-1].default and not parameter.default:
+            raise ExampleError(f"line {line}: {parameter.name} needs a default because an earlier parameter has one")
+        parameters.append(parameter)
+    names = [parameter.name for parameter in parameters]
     if len(set(names)) != len(names):
         raise ExampleError(f"line {line}: duplicate parameter name in signature")
+    if positional_only:
+        parameters.append(Parameter("/"))
     return tuple(parameters)
 
 
@@ -49,7 +74,7 @@ def normalize_sql(lines: list[str]) -> str:
 def parse_examples(path: Path = EXAMPLES) -> list[FunctionExample]:
     examples: list[FunctionExample] = []
     name = None
-    signatures: list[tuple[tuple[str, str], ...]] = []
+    signatures: list[tuple[Parameter, ...]] = []
     header_line = 0
     has_bare_header = False
     body: list[str] = []
@@ -97,8 +122,8 @@ def parse_examples(path: Path = EXAMPLES) -> list[FunctionExample]:
 
 
 def render_signatures(example: FunctionExample) -> str:
-    """Encode signatures for the C++ metadata table: `a,b:TYPE;spec`."""
+    """Encode signatures for the C++ metadata table: `a,b:TYPE,c=1;spec`."""
     return ";".join(
-        ",".join(f"{name}:{hint}" if hint else name for name, hint in signature)
+        ",".join(str(parameter).replace(" := ", "=") for parameter in signature)
         for signature in example.signatures
     )
