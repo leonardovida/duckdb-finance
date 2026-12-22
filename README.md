@@ -4,7 +4,7 @@
 [![DuckDB checks](https://github.com/leonardovida/duckdb-finance/actions/workflows/duckdb-check.yml/badge.svg)](https://github.com/leonardovida/duckdb-finance/actions/workflows/duckdb-check.yml)
 
 Calculate returns and risk, price options and bonds, and analyze portfolios
-directly in DuckDB. The `finance` community extension adds **383 SQL functions**
+directly in DuckDB. The `finance` community extension adds **384 SQL functions**
 that run locally on your data. You supply prices, cash flows and model inputs.
 The extension makes no network calls.
 
@@ -87,19 +87,42 @@ them for valuation or risk reporting. This project is pre-1.0.
 
 ## Find functions and examples
 
-Ask your loaded DuckDB session for supported overloads and a runnable example.
+Search by task from inside DuckDB. An exact name returns the full contract:
+signature with defaults, units, `NULL` and error behavior, and an example to run.
 
 ```sql
-SELECT function_type, parameters, parameter_types, return_type,
-       examples[1] AS example_sql
-FROM duckdb_functions()
-WHERE function_name = 'fin_bond_price'
-ORDER BY len(parameters);
+SELECT name, signature, description FROM fin_help('expected shortfall');
+SELECT example FROM fin_help('fin_bond_price');
 ```
 
-- **Writing SQL** · [Getting started](docs/getting_started.md), [playbooks](examples/playbooks.sql) and [one tested query per function](docs/function_examples.sql).
-- **Using an agent** · Start with [llms.txt](docs/llms.txt) and the [agent guide](docs/agent_guide.md). Search [the JSON Lines catalog](docs/function_catalog.jsonl) for a function's parameters, units, failure behavior, example and source.
-- **Installing or updating** · See [installation](docs/installation.md) for community packages, restricted environments and Quack clients. Community installation follows the active catalog entry. For reproducible builds, record both versions and retain the matching artifact.
+Optional parameters have defaults and can be named in any combination, such as
+`fin_volatility(r, ddof := 0)`.
+
+> `fin_help` and skipping an earlier optional parameter need a build newer than
+> **0.3.4**. On 0.3.4, query `duckdb_functions()` for `parameters`,
+> `description` and `examples`, and name optional parameters from the left:
+> `fin_volatility(r, 252, ddof := 0)`.
+
+| You are | Start here |
+|---|---|
+| New to DuckDB or finance SQL | [Getting started](docs/getting_started.md) goes from prices to risk per symbol, with expected results. |
+| Looking for a query to adapt | [Cookbook](docs/function_cookbook.md), [playbooks](examples/playbooks.sql) and [one tested query per function](docs/function_examples.sql). |
+| Checking a model | [Quant developer guide](docs/quant_developer_guide.md) for units and model boundaries, and the [function reference](https://leonardovida.github.io/duckdb-finance/function-reference/). |
+| An agent, or setting one up | [Agent guide](docs/agent_guide.md), [llms.txt](docs/llms.txt) and the [JSON Lines catalog](docs/function_catalog.jsonl). |
+| Installing or updating | [Installation](docs/installation.md) covers community packages, restricted environments and Quack clients. |
+
+### Set up an agent
+
+Paste this into your project's `AGENTS.md` or `CLAUDE.md`:
+
+```text
+Use the DuckDB `finance` extension for finance calculations: INSTALL finance FROM community; LOAD finance;
+Look functions up before writing SQL: FROM fin_help('<name or keywords>'). If fin_help is missing, query
+duckdb_functions() for names that start with fin_.
+Rates, returns and volatilities are decimals (0.05 is 5%). Risk functions take returns, not prices.
+Put ORDER BY inside drawdowns and indicators: fin_max_drawdown(r ORDER BY ts).
+Rules and pitfalls: https://leonardovida.github.io/duckdb-finance/agent-guide/
+```
 
 ## Build and contribute
 
@@ -112,7 +135,8 @@ make check
 ```
 
 To look up a function without building DuckDB, run `make lookup Q=fin_xirr`
-or `make lookup Q="bond duration"`. For machine-readable output, run
+or `make lookup Q="bond duration"`. It ranks results the same way as `fin_help`.
+For machine-readable output, run
 `python3 scripts/lookup_function.py fin_xirr --json`.
 
 Set `DUCKDB_ROOT=/path/to/duckdb` if DuckDB lives elsewhere. `make ci-static`

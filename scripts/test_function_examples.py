@@ -41,6 +41,24 @@ class ParseExamplesTest(unittest.TestCase):
         examples = parse("-- fin_next(date, days:BIGINT)\nSELECT fin_next(DATE '2026-01-01', 1);\n")
         self.assertEqual(render_signatures(examples[0]), "date,days:BIGINT")
 
+    def test_defaults_and_positional_only(self) -> None:
+        examples = parse(
+            "-- fin_next(date, days:BIGINT, /)\n"
+            "-- fin_next(date, calendar := 'weekday', days := 1)\n"
+            "SELECT fin_next(DATE '2026-01-01', 1);\n"
+        )
+        self.assertEqual(render_signatures(examples[0]), "date,days:BIGINT,/;date,calendar='weekday',days=1")
+        self.assertEqual(str(examples[0].signatures[1][1]), "calendar := 'weekday'")
+
+    def test_rejects_invalid_defaults(self) -> None:
+        for header, message in {
+            "a := 1, b": "needs a default",
+            "a, a := 1": "duplicate parameter",
+            "a := now()": "invalid parameter",
+        }.items():
+            with self.subTest(header=header), self.assertRaisesRegex(ExampleError, message):
+                parse(f"-- fin_bps({header})\nSELECT fin_bps(1.0);\n")
+
     def test_rejects_multiple_statements(self) -> None:
         with self.assertRaisesRegex(ExampleError, "exactly one statement"):
             parse("-- fin_bps(x)\nSELECT fin_bps(1.0); SELECT 2;\n")

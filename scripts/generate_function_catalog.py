@@ -3,8 +3,9 @@
 
 The catalog is the machine-readable twin of docs/function_reference.md. It joins
 the reference row (category, usage, purpose, returns), the runnable example and
-native parameter names from docs/function_examples.sql, the SQL-macro parameter
-lists from src/macros/*.inc, and the source file that registers the function.
+native parameters from docs/function_examples.sql, the SQL-macro parameter lists
+from src/macros/*.inc, the search words from scripts/function_keywords.py, and
+the source file that registers the function.
 """
 import argparse
 import json
@@ -15,6 +16,8 @@ from pathlib import Path
 from check_function_surface import category_for
 from function_discovery import registered_functions, source_files
 from function_examples import ExampleError, parse_examples
+from function_keywords import KEYWORDS
+from function_macros import macro_parameters
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,9 +34,6 @@ KINDS = {
 # aggregate, or a scalar helper that names a table function in its errors. The
 # callable kind is the first match in this order.
 KIND_PRIORITY = ["macros", "table_functions", "aggregate", "scalar"]
-
-MACRO_ENTRY = re.compile(r'\{\s*"(fin_[a-z0-9_]+)"\s*,\s*((?:"(?:[^"\\]|\\.)*"\s*)+)\}')
-STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 
 def read(path: Path) -> str:
@@ -69,56 +69,6 @@ def reference_rows() -> dict[str, dict[str, str]]:
     return rows
 
 
-def top_level_split(text: str) -> list[str]:
-    parts: list[str] = []
-    depth = 0
-    quote = ""
-    start = 0
-    for index, char in enumerate(text):
-        if quote:
-            if char == quote:
-                quote = ""
-            continue
-        if char in "'\"":
-            quote = char
-        elif char in "([{":
-            depth += 1
-        elif char in ")]}":
-            depth -= 1
-        elif char == "," and depth == 0:
-            parts.append(text[start:index].strip())
-            start = index + 1
-    parts.append(text[start:].strip())
-    return [part for part in parts if part]
-
-
-def macro_parameters() -> dict[str, list[str]]:
-    """Parameter lists (with defaults) of the SQL macros in src/macros/*.inc."""
-    parameters: dict[str, list[str]] = {}
-    for path in sorted((ROOT / "src" / "macros").glob("*.inc")):
-        for name, literals in MACRO_ENTRY.findall(read(path)):
-            definition = "".join(
-                json.loads(f'"{piece}"') for piece in STRING_LITERAL.findall(literals)
-            )
-            depth = 0
-            quote = ""
-            for index, char in enumerate(definition):
-                if quote:
-                    if char == quote:
-                        quote = ""
-                    continue
-                if char in "'\"":
-                    quote = char
-                elif char == "(":
-                    depth += 1
-                elif char == ")":
-                    depth -= 1
-                    if depth == 0:
-                        parameters[name] = top_level_split(definition[1:index])
-                        break
-    return parameters
-
-
 def registration_sites() -> dict[str, tuple[Path, str]]:
     """Map each registered function to the source file and directory that define its callable kind."""
     sites: dict[str, tuple[Path, str]] = {}
@@ -145,10 +95,7 @@ def catalog() -> list[dict[str, object]]:
         if kind is None:
             raise ValueError(f"{name}: cannot classify source file {source.relative_to(ROOT)}")
         if example.signatures:
-            parameters = [
-                [f"{parameter}:{hint}" if hint else parameter for parameter, hint in signature]
-                for signature in example.signatures
-            ]
+            parameters = [[str(parameter) for parameter in signature] for signature in example.signatures]
         elif name in macros:
             parameters = [macros[name]]
         else:
@@ -162,6 +109,7 @@ def catalog() -> list[dict[str, object]]:
                 "parameters": parameters,
                 "purpose": row["purpose"],
                 "returns": row["returns"],
+                "keywords": KEYWORDS.get(name, ""),
                 "example": example.sql,
                 "source": str(source.relative_to(ROOT)),
             }

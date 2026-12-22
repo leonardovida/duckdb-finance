@@ -1,140 +1,90 @@
 #!/usr/bin/env python3
+"""Generate src/function_metadata.inc: the documentation that fin_help and duckdb_functions() serve in a session.
+
+The entries come from the same sources as docs/function_catalog.jsonl; see generate_function_catalog.py.
+"""
 import argparse
 import json
-import re
 import sys
-from dataclasses import dataclass
-from pathlib import Path
 
-from function_examples import EXAMPLES, ExampleError, parse_examples, render_signatures
+from function_discovery import ROOT, registered_functions
+from function_examples import ExampleError, parse_examples, render_signatures
+from function_keywords import KEYWORDS
+from generate_function_catalog import catalog, reference_rows
 
 
-ROOT = Path(__file__).resolve().parents[1]
-DOCS = ROOT / "docs" / "function_reference.md"
 OUTPUT = ROOT / "src" / "function_metadata.inc"
+FIELDS = ("name", "kind", "category", "usage", "description", "returns", "example", "keywords", "signatures")
 
 
-@dataclass(frozen=True)
-class FunctionMetadata:
-    name: str
-    category: str
-    purpose: str
-    example: str
-    signatures: str
+def describe(entry: dict[str, object]) -> str:
+    """Append the default values: duckdb_functions() lists parameter names but not their defaults."""
+    defaults = {}
+    for signature in entry["parameters"]:
+        for parameter in signature:
+            if ":=" in parameter:
+                defaults.setdefault(parameter.split()[0], parameter)
+    if not defaults:
+        return entry["purpose"]
+    return f"{entry['purpose']} Defaults: {', '.join(defaults.values())}."
 
 
-def read(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+def usage(entry: dict[str, object]) -> str:
+    calls = [f"{entry['name']}({', '.join(signature).replace(':BIGINT', ' BIGINT').replace(':DOUBLE', ' DOUBLE')})"
+             for signature in entry["parameters"]]
+    return " | ".join(calls) or entry["usage"]
 
 
-def cpp_string(value: str) -> str:
-    return json.dumps(value, ensure_ascii=True)
-
-
-def parse_rows() -> list[FunctionMetadata]:
+def metadata_rows() -> list[dict[str, str]]:
     examples = {example.name: example for example in parse_examples()}
-    rows: list[FunctionMetadata] = []
-    seen: set[str] = set()
-    category = ""
-    for line in read(DOCS).splitlines():
-        heading = re.fullmatch(r"###\s+(.+)", line)
-        if heading:
-            category = heading.group(1).strip()
-            continue
-        if not line.startswith("| `fin_"):
-            continue
-        parts = [part.strip() for part in line.strip().strip("|").split("|")]
-        if len(parts) != 4:
-            raise ValueError(f"Could not parse function reference row: {line}")
-        name_cell, usage_cell, purpose, _notes = parts
-        name_match = re.fullmatch(r"`(fin_[A-Za-z0-9_]+)`", name_cell)
-        usage_match = re.fullmatch(r"`(.+)`", usage_cell)
-        if not name_match or not usage_match:
-            raise ValueError(f"Could not parse function name or usage in row: {line}")
-        if not category:
-            raise ValueError(f"Function row appears before a category heading: {line}")
-        name = name_match.group(1)
-        if name in seen:
-            raise ValueError(f"Duplicate function metadata row for {name}")
-        seen.add(name)
-        example = examples.get(name)
-        if example is None:
-            raise ValueError(f"No example for {name} in {EXAMPLES.relative_to(ROOT)}")
+    entries = {entry["name"]: entry for entry in catalog()}
+    unknown = sorted((set(KEYWORDS) | set(examples)) - set(entries))
+    if unknown:
+        raise ValueError(f"Keywords or examples for unregistered functions: {', '.join(unknown)}")
+    rows = []
+    for name in reference_rows():
+        if name not in entries:
+            raise ValueError(f"The function reference documents an unregistered function: {name}")
+        entry = entries[name]
         rows.append(
-            FunctionMetadata(
-                name=name,
-                category=category,
-                purpose=purpose,
-                example=example.sql,
-                signatures=render_signatures(example),
-            )
+            {
+                **{field: entry[field] for field in ("name", "kind", "category", "returns", "example", "keywords")},
+                "usage": usage(entry),
+                "description": describe(entry),
+                "signatures": render_signatures(examples[name]),
+            }
         )
-    extra = sorted(set(examples) - seen)
-    if extra:
-        raise ValueError(f"Examples for undocumented functions: {', '.join(extra)}")
     return rows
 
 
-def registered_functions() -> set[str]:
-    suffixes = {".cpp", ".inc", ".hpp"}
-    source = "\n".join(
-        read(path)
-        for path in sorted((ROOT / "src").rglob("*"))
-        if path.suffix in suffixes and path != OUTPUT
-    )
-    functions = set(re.findall(r'"(fin_[A-Za-z0-9_]+)"', source))
-    functions.discard("fin_cdl_")
-    return functions
-
-
-def render(rows: list[FunctionMetadata]) -> str:
+def render(rows: list[dict[str, str]]) -> str:
     lines = [
-        "// Generated by scripts/generate_function_metadata.py from docs/function_reference.md",
-        "// (category, description) and docs/function_examples.sql (example, parameter names).",
-        "// Do not edit by hand.",
+        "// Generated by scripts/generate_function_metadata.py from docs/function_reference.md,",
+        "// docs/function_examples.sql, src/macros, and scripts/function_keywords.py. Do not edit by hand.",
         "static const FinanceFunctionMetadata FINANCE_FUNCTION_METADATA[] = {",
     ]
     for row in rows:
-        lines.append(
-            f"\t{{{cpp_string(row.name)}, {cpp_string(row.category)}, "
-            f"{cpp_string(row.purpose)}, {cpp_string(row.example)}, {cpp_string(row.signatures)}}},"
-        )
-    lines.extend(["\t{nullptr, nullptr, nullptr, nullptr, nullptr}", "};", ""])
+        lines.append(f"\t{{{', '.join(json.dumps(row[field], ensure_ascii=True) for field in FIELDS)}}},")
+    lines.extend([f"\t{{{', '.join(['nullptr'] * len(FIELDS))}}}", "};", ""])
     return "\n".join(lines)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="fail if src/function_metadata.inc is stale")
     args = parser.parse_args()
 
     try:
-        rows = parse_rows()
+        rows = metadata_rows()
     except (ExampleError, ValueError) as error:
         print(error)
         return 1
     rendered = render(rows)
     if args.check:
-        documented = {row.name for row in rows}
-        registered = registered_functions()
-        missing = sorted(registered - documented)
-        extra = sorted(documented - registered)
-        if missing or extra:
-            if missing:
-                print("Missing metadata rows for registered functions:")
-                for name in missing:
-                    print(f"  {name}")
-            if extra:
-                print("Metadata rows for unregistered functions:")
-                for name in extra:
-                    print(f"  {name}")
+        if len(rows) != len(registered_functions()):
+            print("Some registered functions have no metadata row.")
             return 1
-        try:
-            current = read(OUTPUT)
-        except FileNotFoundError:
-            print(f"{OUTPUT.relative_to(ROOT)} is missing")
-            return 1
-        if current != rendered:
+        if not OUTPUT.exists() or OUTPUT.read_text(encoding="utf-8") != rendered:
             print(f"{OUTPUT.relative_to(ROOT)} is stale; run scripts/generate_function_metadata.py")
             return 1
         print(f"Function metadata covers {len(rows)} registered functions.")

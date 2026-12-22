@@ -15,12 +15,14 @@ static unique_ptr<TableRef> OptionChainBindReplace(ClientContext &context, Table
 	auto ttm = "__finance_source." + SqlColumnArg(input, 4, "fin_option_chain", "ttm_col");
 	auto rate = "__finance_source." + SqlColumnArg(input, 5, "fin_option_chain", "rate_col");
 	auto vol = "__finance_source." + SqlColumnArg(input, 6, "fin_option_chain", "vol_col");
-	auto q = input.inputs.size() == 8 ? "__finance_source." + SqlColumnArg(input, 7, "fin_option_chain", "dividend_yield_col") : "0.0";
+	const bool has_dividend_yield = HasArgument(input, 7);
+	auto q = has_dividend_yield ? "__finance_source." + SqlColumnArg(input, 7, "fin_option_chain", "dividend_yield_col")
+	                            : "0.0";
 	auto args = BSMArguments(kind, spot, strike, ttm, rate, vol, q);
 	auto input_column = [&](idx_t column) {
 		return SqlIdentifier("__finance_source_" + input.inputs[column].GetValue<string>());
 	};
-	auto model_q = input.inputs.size() == 8 ? input_column(7) : "0.0";
+	auto model_q = has_dividend_yield ? input_column(7) : "0.0";
 	// Keep source fields flat and separate from helpers. Only old model
 	// outputs are removed after their inputs have been used for repricing.
 	auto query = StringUtil::Format(

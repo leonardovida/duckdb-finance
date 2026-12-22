@@ -8,14 +8,13 @@ nav_order: 2
 
 # Getting Started
 
-<p class="lead">Run a first set of SQL-native pricing and risk queries with an already loadable
-<code>finance</code> extension.</p>
+<p class="lead">Go from closing prices to returns, risk per symbol and rolling
+metrics, then price an option and a bond. No finance library or API key needed.</p>
 
-## Before You Start
+## Load The Extension
 
-This tutorial assumes DuckDB can already load `finance`.
-
-Use DuckDB's standard community extension flow:
+Run this in the DuckDB CLI or any DuckDB client. `INSTALL` is needed once,
+`LOAD` in every new session:
 
 ```sql
 INSTALL finance FROM community;
@@ -23,90 +22,124 @@ LOAD finance;
 SELECT fin_version();
 ```
 
-When developing the extension locally, use the source-build path from a
-repository checkout:
+See [Installation]({{ '/installation/' | relative_url }}) for restricted
+environments and source builds.
 
-```sh
-git clone --branch v2.0.1 https://github.com/duckdb/duckdb.git /path/to/duckdb
-git clone https://github.com/leonardovida/duckdb-finance.git /path/to/duckdb-finance
-cd /path/to/duckdb-finance
-make debug DUCKDB_ROOT=/path/to/duckdb
-```
+## 1. Turn Prices Into Returns
 
-For source builds, the repository Makefile handles unsigned local extension
-loading for validation:
-
-```sh
-make smoke DUCKDB_ROOT=/path/to/duckdb
-```
-
-See [Installation]({{ '/installation/' | relative_url }}) for the practical
-install and build paths.
-
-## First Queries
-
-Returns and risk:
+Start with four daily closes for two symbols:
 
 ```sql
-SELECT
-  fin_simple_return(105, 100) AS simple_return,
-  fin_total_return(r) AS total_return,
-  fin_volatility(r) AS volatility,
-  fin_sharpe(r) AS sharpe
-FROM (VALUES (0.01), (-0.02), (0.03)) AS t(r);
+CREATE OR REPLACE TABLE prices AS
+SELECT * FROM (VALUES
+  ('AAA', DATE '2026-01-05', 100.0), ('AAA', DATE '2026-01-06', 102.0),
+  ('AAA', DATE '2026-01-07',  99.0), ('AAA', DATE '2026-01-08', 103.0),
+  ('BBB', DATE '2026-01-05',  50.0), ('BBB', DATE '2026-01-06',  50.5),
+  ('BBB', DATE '2026-01-07',  51.0), ('BBB', DATE '2026-01-08',  50.0)
+) AS t(symbol, day, close);
+
+CREATE OR REPLACE VIEW daily AS
+SELECT symbol, day, close,
+       fin_simple_return(close, lag(close) OVER (PARTITION BY symbol ORDER BY day)) AS r
+FROM prices;
 ```
 
-Expected shape: one row with `simple_return` near `0.05`, `total_return` near
-`0.019494`, volatility near `0.3995`, and a positive Sharpe ratio.
+`r` is a decimal: `0.02` is 2%. The first row of each symbol has no previous
+price, so its return is `NULL`, and the aggregates below skip it.
 
-Options and implied volatility:
+## 2. Measure Risk Per Symbol
+
+```sql
+SELECT symbol,
+       round(fin_total_return(r), 4) AS total_return,
+       round(fin_volatility(r), 4) AS volatility,
+       round(fin_max_drawdown(r ORDER BY day), 4) AS max_drawdown
+FROM daily
+GROUP BY symbol
+ORDER BY symbol;
+```
+
+| symbol | total_return | volatility | max_drawdown |
+|---|---:|---:|---:|
+| AAA | 0.03 | 0.5699 | -0.0294 |
+| BBB | 0.0 | 0.2709 | -0.0196 |
+
+Two habits to keep:
+
+- **Risk functions take returns.** `fin_volatility(close)` runs but its result
+  means nothing.
+- **A drawdown depends on row order**, so `ORDER BY` goes inside the call.
+
+Volatility is annualized for 252 trading days a year. For monthly returns, use
+`fin_volatility(r, annualization := 12)`.
+
+## 3. Get One Value Per Row
+
+Add `OVER` to turn the same aggregate into a rolling metric:
+
+```sql
+SELECT symbol, day,
+       round(fin_volatility(r) OVER (
+         PARTITION BY symbol ORDER BY day ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+       ), 4) AS rolling_volatility
+FROM daily
+ORDER BY symbol, day;
+```
+
+The first two rows of each symbol are `NULL` because volatility needs two
+returns. AAA ends at `0.5699`.
+
+## 4. Price An Option
 
 ```sql
 WITH priced AS (
-  SELECT fin_bsm_all('call', 100, 100, 1, 0.05, 0.20) AS option_risk
+  SELECT fin_bsm_all('call', 100, 100, 1, 0.05, 0.20) AS risk
 )
-SELECT option_risk.price, option_risk.delta,
-       fin_bsm_implied_vol('call', option_risk.price, 100, 100, 1, 0.05) AS implied_vol
+SELECT risk.price, risk.delta,
+       fin_bsm_implied_vol('call', risk.price, 100, 100, 1, 0.05) AS implied_vol
 FROM priced;
 ```
 
-Expected shape: one row with price near `10.450584`, delta near `0.636831`,
-and implied volatility near `0.20`.
+The inputs are kind, spot, strike, years to expiry, annual rate and annual
+volatility. Expect a price near `10.450584`, a delta near `0.636831`, and the
+implied volatility back at `0.20`.
 
-Use [`fin_bsm_all`]({{ '/function-reference/#fin_bsm_all' | relative_url }})
-for price and Greeks together on a live option. At expiry or zero volatility
-use `fin_bsm_price` for the deterministic payoff. The combined result is
-`NULL` there because the full set of Greeks is undefined.
+At expiry or zero volatility use `fin_bsm_price`. `fin_bsm_all` returns `NULL`
+there because the full set of Greeks is undefined.
 
-Fixed income and cash flows:
-
-```sql
-SELECT
-  fin_bond_price(0.05, 0.04, 5, 2, 100) AS bond_price,
-  fin_npv([-100.0, 60.0, 60.0], [0.0, 1.0, 2.0], 0.1, 'periodic') AS npv,
-  fin_irr([-100.0, 60.0, 60.0]) AS irr;
-```
-
-Portfolio math:
+## 5. Value A Bond And A Cash-Flow Schedule
 
 ```sql
-SELECT fin_portfolio_sharpe(
-  [0.5, 0.5],
-  [0.1, 0.2],
-  [[0.04, 0.01], [0.01, 0.09]],
-  0.02
-) AS sharpe;
+SELECT round(fin_bond_price(coupon_rate := 0.05, ytm := 0.04, maturity := 5), 4) AS bond_price;
+
+SELECT round(fin_xirr(list(amount ORDER BY d), list(d ORDER BY d)), 4) AS xirr
+FROM (VALUES
+  (DATE '2026-01-01', -1000.0), (DATE '2026-07-01', 50.0), (DATE '2027-01-01', 1050.0)
+) AS flows(d, amount);
 ```
 
-Table functions:
+The bond price is per 100 of face value, near `104.4913`. The cash flows return
+`0.1025`, or 10.25% a year. Cash-flow functions take lists, so `list(...)`
+collects the rows first.
+
+## 6. Find The Next Function
 
 ```sql
-SELECT *
-FROM fin_calendar('weekday', DATE '2026-05-04', DATE '2026-05-08');
-
-SELECT *
-FROM fin_efficient_frontier([0.1, 0.2], [[0.04, 0.01], [0.01, 0.09]]);
+SELECT name, signature, example FROM fin_help('value at risk');
 ```
+
+`fin_help` was added after 0.3.4. In older versions, search the
+[Function Reference]({{ '/function-reference/' | relative_url }}).
+
+## When A Result Looks Wrong
+
+| Symptom | Usual cause |
+|---|---|
+| `NULL` | Too few rows, a NaN or infinite input, or an input outside the model's domain, such as a negative volatility. |
+| A volatility or price that is far too large | Percentages instead of decimals. Write `0.05`, not `5`. |
+| `rows reached the aggregate in an undefined order` | `ORDER BY` is missing inside the call. |
+| `No function matches the given name and argument types` | The candidates in the message list the parameters and defaults. |
+| `unknown ...` followed by a list | A misspelled option, such as a day count. The message lists the accepted values. |
 
 ## What To Read Next
 

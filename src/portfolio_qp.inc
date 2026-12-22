@@ -34,7 +34,12 @@ static PortfolioQPConfig ReadPortfolioQPConfig(const vector<Value> &inputs, idx_
 		}
 	};
 	if (auto value = arg(0)) {
-		config.objective = value->GetValue<string>();
+		config.objective = StringUtil::Lower(value->GetValue<string>());
+		StringUtil::Trim(config.objective);
+		if (config.objective == "mean_variance") {
+			// The name fin_optimizer_spec also accepts.
+			config.objective = "max_utility";
+		}
 	}
 	read_double(1, config.risk_free);
 	if (auto value = arg(2)) {
@@ -50,8 +55,7 @@ static PortfolioQPConfig ReadPortfolioQPConfig(const vector<Value> &inputs, idx_
 
 // Checks that do not depend on the data, so callers can run them at bind time.
 static void ValidatePortfolioQPConfig(const PortfolioQPConfig &config, const string &function_name) {
-	auto objective = StringUtil::Lower(config.objective);
-	StringUtil::Trim(objective);
+	auto &objective = config.objective;
 	if (objective != "min_variance" && objective != "max_sharpe" && objective != "target_return" &&
 	    objective != "target_vol" && objective != "max_utility") {
 		throw InvalidInputException("%s: unknown objective '%s' (expected min_variance, max_sharpe, target_return, "
@@ -499,8 +503,7 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 			}
 		}
 	}
-	auto objective = StringUtil::Lower(config.objective);
-	StringUtil::Trim(objective);
+	auto &objective = config.objective;
 	auto inf = std::numeric_limits<double>::infinity();
 	double lb = std::isnan(config.min_weight) ? (config.long_only ? 0.0 : -inf) : config.min_weight;
 	double ub = std::isnan(config.max_weight) ? inf : config.max_weight;

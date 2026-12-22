@@ -483,8 +483,13 @@ hr {
   color: var(--navy);
 }
 
-.page-reference details {
+.page-reference details,
+.function-signature {
   margin-top: 10px;
+}
+
+.function-signature {
+  font-size: 0.86rem;
 }
 
 .page-reference summary {

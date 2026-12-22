@@ -2332,10 +2332,7 @@ static unique_ptr<FunctionData> TechBind(BindAggregateFunctionInput &input) {
 	return std::move(data);
 }
 
-// The parameters live in the bind data once erased from the call, so the bind
-// data must be serialized: DuckDB fingerprints plans by serializing them (for
-// example to share common subplans), and calls that differ only in their
-// parameters would otherwise look identical.
+// The kernels read the parameters from the bind data, so it is part of the serialized plan.
 static void TechSerialize(Serializer &serializer, const optional_ptr<FunctionData> bind_data,
                           const BoundAggregateFunction &) {
 	auto &data = bind_data->Cast<TechBindData>();

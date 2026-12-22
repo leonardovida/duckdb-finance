@@ -68,6 +68,7 @@
   const empty = content.querySelector("[data-no-matches]");
   const groups = [];
   const rows = new Map();
+  const searchable = new Map();
   let heading;
   for (const element of content.children) {
     if (element.matches("h3")) heading = element;
@@ -84,7 +85,9 @@
       cell.append(link);
       row.id = name;
       rows.set(name, row);
-      entries.push({ row, text: row.textContent.toLowerCase() });
+      const entry = { row, text: row.textContent.toLowerCase() };
+      searchable.set(name, entry);
+      entries.push(entry);
     }
     if (entries.length) {
       groups.push({ heading, table: element, entries, link: toc.querySelector(`a[href="#${heading.id}"]`) });
@@ -153,14 +156,27 @@
     const response = await fetch(toolbar.dataset.catalog);
     if (!response.ok) throw new Error("Missing function catalog");
     const catalog = (await response.text()).trim().split("\n").map(line => JSON.parse(line));
-    for (const { name, kind, example } of catalog) {
+    for (const { name, kind, parameters, keywords, example } of catalog) {
       const row = rows.get(name);
       if (!row) continue;
       row.dataset.kind = kind;
+      searchable.get(name).text += ` ${keywords.toLowerCase()}`;
       const label = document.createElement("span");
       label.className = "function-kind";
       label.textContent = kind;
       row.cells[0].append(label);
+      if (parameters.some((signature) => signature.some((parameter) => parameter.includes(":=")))) {
+        const signatures = document.createElement("div");
+        signatures.className = "function-signature";
+        signatures.append("Defaults: ");
+        parameters.forEach((signature, index) => {
+          if (index) signatures.append(" or ");
+          const code = document.createElement("code");
+          code.textContent = `(${signature.join(", ")})`;
+          signatures.append(code);
+        });
+        row.cells[1].append(signatures);
+      }
       const details = document.createElement("details");
       const summary = document.createElement("summary");
       summary.textContent = "SQL example";

@@ -1,190 +1,78 @@
+// Parameter names and defaults come from docs/function_examples.sql, so each function registers its full signature.
+// A kernel reads an optional argument only when the column count includes it: calls that use the default drop it.
 void RegisterFinanceScalars(ExtensionLoader &loader) {
-	FinanceRegisterFunction(loader, ScalarFunction(FinanceFunctionName("fin_version"), {}, FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceVersionFunction));
+	const auto number = FinanceLogicalType(LogicalTypeId::DOUBLE);
+	const auto varchar = FinanceLogicalType(LogicalTypeId::VARCHAR);
+	const auto bigint = FinanceLogicalType(LogicalTypeId::BIGINT);
+	const auto boolean = FinanceLogicalType(LogicalTypeId::BOOLEAN);
+	const auto date = FinanceLogicalType(LogicalTypeId::DATE);
+	const auto timestamp = FinanceLogicalType(LogicalTypeId::TIMESTAMP);
+	const auto numbers = LogicalType::LIST(number);
+	const auto dates = LogicalType::LIST(date);
+	const auto matrix = LogicalType::LIST(numbers);
 
-	const auto double_type = FinanceLogicalType(LogicalTypeId::DOUBLE);
-	AddScalar(loader, "finance_log1p_internal", {double_type}, double_type, Log1pFunction);
-	AddScalar(loader, "finance_expm1_internal", {double_type}, double_type, Expm1Function);
-	AddScalar(loader, "finance_simple_return_internal", {double_type, double_type}, double_type, PriceReturnFunction<false>);
-	AddScalar(loader, "finance_log_return_internal", {double_type, double_type}, double_type, PriceReturnFunction<true>);
+	FinanceRegisterFunction(loader,
+	                        ScalarFunction(FinanceFunctionName("fin_version"), {}, varchar, FinanceVersionFunction));
 
-	AddScalar(loader, "fin_norm_pdf", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), NormPDFFunction);
-	AddScalar(loader, "fin_norm_cdf", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), NormCDFFunction);
-	AddScalar(loader, "fin_norm_inv", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), NormInvFunction);
-	AddScalar(loader, "fin_student_t_cdf", {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	          StudentTCdfFunction);
-	AddScalar(loader, "fin_student_t_inv", {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	          StudentTInvFunction);
-	AddScalar(loader, "fin_chi2_cdf", {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), Chi2CdfFunction);
-	AddScalar(loader, "fin_chi2_inv", {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), Chi2InvFunction);
+	AddScalar(loader, "finance_log1p_internal", {number}, number, Log1pFunction);
+	AddScalar(loader, "finance_expm1_internal", {number}, number, Expm1Function);
+	AddScalar(loader, "finance_simple_return_internal", {number, number}, number,
+	          PriceReturnFunction<false>);
+	AddScalar(loader, "finance_log_return_internal", {number, number}, number,
+	          PriceReturnFunction<true>);
 
-	ScalarFunctionSet safe_div(FinanceFunctionName("fin_safe_div"));
-	AddOverload(safe_div, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), SafeDivFunction);
-	AddOverload(safe_div, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            SafeDivFunction);
-	FinanceRegisterFunction(loader, std::move(safe_div));
-	AddScalar(loader, "fin_bps", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), BpsFunction);
-	AddScalar(loader, "fin_from_bps", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), FromBpsFunction);
-	AddScalar(loader, "fin_clip", {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	          ClipFunction);
-	ScalarFunctionSet round_tick(FinanceFunctionName("fin_round_to_tick"));
-	AddOverload(round_tick, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), RoundToTickFunction);
-	AddOverload(round_tick, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            RoundToTickFunction);
-	FinanceRegisterFunction(loader, std::move(round_tick));
+	AddScalar(loader, "fin_norm_pdf", {number}, number, NormPDFFunction);
+	AddScalar(loader, "fin_norm_cdf", {number}, number, NormCDFFunction);
+	AddScalar(loader, "fin_norm_inv", {number}, number, NormInvFunction);
+	AddScalar(loader, "fin_student_t_cdf", {number, number}, number, StudentTCdfFunction);
+	AddScalar(loader, "fin_student_t_inv", {number, number}, number, StudentTInvFunction);
+	AddScalar(loader, "fin_chi2_cdf", {number, number}, number, Chi2CdfFunction);
+	AddScalar(loader, "fin_chi2_inv", {number, number}, number, Chi2InvFunction);
 
-	ScalarFunctionSet yearfrac(FinanceFunctionName("fin_yearfrac"));
-	AddDateOverloads(yearfrac, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), YearFracFunction);
-	AddDateOverloads(yearfrac, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            YearFracFunction);
-	FinanceRegisterFunction(loader, std::move(yearfrac));
+	AddScalar(loader, "fin_safe_div", {number, number, number}, number, SafeDivFunction);
+	AddScalar(loader, "fin_bps", {number}, number, BpsFunction);
+	AddScalar(loader, "fin_from_bps", {number}, number, FromBpsFunction);
+	AddScalar(loader, "fin_clip", {number, number, number}, number, ClipFunction);
+	AddScalar(loader, "fin_round_to_tick", {number, number, varchar}, number, RoundToTickFunction);
 
-	ScalarFunctionSet discount(FinanceFunctionName("fin_discount_factor"));
-	AddOverload(discount, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), DiscountFactorFunction);
-	AddOverload(discount, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            DiscountFactorFunction);
-	AddOverload(discount, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), DiscountFactorFunction);
-	FinanceRegisterFunction(loader, std::move(discount));
+	AddDateScalar(loader, "fin_yearfrac", {date, date, varchar}, number, YearFracFunction);
 
-	ScalarFunctionSet rate_from_discount(FinanceFunctionName("fin_rate_from_discount"));
-	AddOverload(rate_from_discount, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            RateFromDiscountFunction);
-	AddOverload(rate_from_discount, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            RateFromDiscountFunction);
-	AddOverload(rate_from_discount,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), RateFromDiscountFunction);
-	FinanceRegisterFunction(loader, std::move(rate_from_discount));
-	ScalarFunctionSet forward_rate(FinanceFunctionName("fin_forward_rate"));
-	AddOverload(forward_rate,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), ForwardRateFunction);
-	AddOverload(forward_rate,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), ForwardRateFunction);
-	FinanceRegisterFunction(loader, std::move(forward_rate));
-	ScalarFunctionSet pv(FinanceFunctionName("fin_present_value"));
-	AddOverload(pv, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            PresentValueFunction);
-	AddOverload(pv, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), PresentValueFunction);
-	FinanceRegisterFunction(loader, std::move(pv));
-	ScalarFunctionSet fv(FinanceFunctionName("fin_future_value"));
-	AddOverload(fv, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            FutureValueFunction);
-	AddOverload(fv, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), FutureValueFunction);
-	FinanceRegisterFunction(loader, std::move(fv));
+	AddScalar(loader, "fin_discount_factor", {number, number, varchar, bigint}, number, DiscountFactorFunction);
 
-	ScalarFunctionSet annuity(FinanceFunctionName("fin_annuity_payment"));
-	AddOverload(annuity, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            AnnuityPaymentFunction);
-	AddOverload(annuity, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), AnnuityPaymentFunction);
-	AddOverload(annuity,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), AnnuityPaymentFunction);
-	FinanceRegisterFunction(loader, std::move(annuity));
+	AddScalar(loader, "fin_rate_from_discount", {number, number, varchar, bigint}, number, RateFromDiscountFunction);
+	AddScalar(loader, "fin_forward_rate", {number, number, number, number, varchar}, number, ForwardRateFunction);
+	AddScalar(loader, "fin_present_value", {number, number, number, varchar}, number, PresentValueFunction);
+	AddScalar(loader, "fin_future_value", {number, number, number, varchar}, number, FutureValueFunction);
 
-	ScalarFunctionSet bond_price(FinanceFunctionName("fin_bond_price"));
-	AddOverload(bond_price, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            BondPriceFunction);
-	AddOverload(bond_price, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondPriceFunction);
-	AddOverload(bond_price,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondPriceFunction);
-	FinanceRegisterFunction(loader, std::move(bond_price));
-	ScalarFunctionSet bond_ytm(FinanceFunctionName("fin_bond_ytm"));
-	AddOverload(bond_ytm, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            BondYTMFunction);
-	AddOverload(bond_ytm, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondYTMFunction);
-	AddOverload(bond_ytm,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondYTMFunction);
-	FinanceRegisterFunction(loader, std::move(bond_ytm));
-	ScalarFunctionSet duration(FinanceFunctionName("fin_bond_duration"));
-	AddOverload(duration, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            BondDurationFunction);
-	AddOverload(duration, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondDurationFunction);
-	AddOverload(duration,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondDurationFunction);
-	AddOverload(duration,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondDurationFunction);
-	FinanceRegisterFunction(loader, std::move(duration));
-	ScalarFunctionSet convexity(FinanceFunctionName("fin_bond_convexity"));
-	AddOverload(convexity, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            BondConvexityFunction);
-	AddOverload(convexity, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondConvexityFunction);
-	AddOverload(convexity,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BondConvexityFunction);
-	FinanceRegisterFunction(loader, std::move(convexity));
-	ScalarFunctionSet dv01(FinanceFunctionName("fin_dv01"));
-	AddOverload(dv01, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), DV01Function);
-	AddOverload(dv01, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), DV01Function);
-	AddOverload(dv01,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), DV01Function);
-	FinanceRegisterFunction(loader, std::move(dv01));
-	ScalarFunctionSet accrued(FinanceFunctionName("fin_accrued_interest"));
-	AddDateOverloads(accrued, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), AccruedInterestFunction);
-	AddDateOverloads(accrued,
-	            {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), AccruedInterestFunction);
-	AddDateOverloads(accrued,
-	            {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), AccruedInterestFunction);
-	FinanceRegisterFunction(loader, std::move(accrued));
-	auto list_double = LogicalType::LIST(FinanceLogicalType(LogicalTypeId::DOUBLE));
-	auto list_date = LogicalType::LIST(FinanceLogicalType(LogicalTypeId::DATE));
+	AddScalar(loader, "fin_annuity_payment", {number, number, number, number, varchar}, number, AnnuityPaymentFunction);
+
+	AddScalar(loader, "fin_bond_price", {number, number, number, bigint, number}, number, BondPriceFunction);
+	AddScalar(loader, "fin_bond_ytm", {number, number, number, bigint, number}, number, BondYTMFunction);
+	AddScalar(loader, "fin_bond_duration", {number, number, number, bigint, number, varchar}, number,
+	          BondDurationFunction);
+	AddScalar(loader, "fin_bond_convexity", {number, number, number, bigint, number}, number, BondConvexityFunction);
+	AddScalar(loader, "fin_dv01", {number, number, number, bigint, number}, number, DV01Function);
+	AddDateScalar(loader, "fin_accrued_interest", {date, date, date, number, number, varchar}, number, AccruedInterestFunction);
 	ScalarFunctionSet npv(FinanceFunctionName("fin_npv"));
-	AddOverload(npv, {FinanceLogicalType(LogicalTypeId::DOUBLE), list_double}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddOverload(npv, {number, numbers}, number,
 	            [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::NPV); });
-	AddOverload(npv, {list_double, list_double, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), NPVWithTimesFunction);
-	AddOverload(npv, {list_double, list_double, FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            NPVWithTimesFunction);
+	AddOverload(npv, {numbers, numbers, number, varchar}, number, NPVWithTimesFunction);
 	FinanceRegisterFunction(loader, std::move(npv));
-	ScalarFunctionSet irr(FinanceFunctionName("fin_irr"));
-	AddOverload(irr, {list_double}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::IRR); });
-	AddOverload(irr, {list_double, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::IRR); });
-	FinanceRegisterFunction(loader, std::move(irr));
-	AddScalar(loader, "fin_mirr", {list_double, FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_irr", {numbers, number}, number,
+	          [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::IRR); });
+	AddScalar(loader, "fin_mirr", {numbers, number, number}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::MIRR); });
-	ScalarFunctionSet xirr(FinanceFunctionName("fin_xirr"));
-	AddDateOverloads(xirr, {list_double, list_date}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::XIRR); });
-	AddDateOverloads(xirr, {list_double, list_date, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::XIRR); });
-	FinanceRegisterFunction(loader, std::move(xirr));
-	AddScalar(loader, "fin_interpolate_curve", {list_double, list_double, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddDateScalar(loader, "fin_xirr", {numbers, dates, number}, number,
+	                 [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::XIRR); });
+	AddScalar(loader, "fin_interpolate_curve", {numbers, numbers, number}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { CurveListFunction(args, state, result, CurveKind::INTERPOLATE); });
-	AddScalar(loader, "fin_curve_zero_rate", {list_double, list_double, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_curve_zero_rate", {numbers, numbers, number}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { CurveListFunction(args, state, result, CurveKind::ZERO); });
-	AddScalar(loader, "fin_curve_discount_factor", {list_double, list_double, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_curve_discount_factor", {numbers, numbers, number}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { CurveListFunction(args, state, result, CurveKind::DISCOUNT); });
-	AddScalar(loader, "fin_swap_rate", {list_double, list_double}, FinanceLogicalType(LogicalTypeId::DOUBLE), SwapRateFunction);
+	AddScalar(loader, "fin_swap_rate", {numbers, numbers}, number, SwapRateFunction);
 	AddScalar(loader, "fin_fra_rate",
-	          {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	          [](DataChunk &args, ExpressionState &, Vector &result) {
+	          {number, number, number, number}, number, [](DataChunk &args, ExpressionState &, Vector &result) {
 		          ExecuteDouble(args, result, [](const PreparedInputs &input, idx_t row) {
 			          double t1 = input.GetDouble(2, row);
 			          double t2 = input.GetDouble(3, row);
@@ -195,135 +83,33 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 		          });
 	          });
 
-	AddScalar(loader, "fin_option_payoff", {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	          FinanceLogicalType(LogicalTypeId::DOUBLE), OptionPayoffFunction);
-	ScalarFunctionSet forward_price(FinanceFunctionName("fin_forward_price"));
-	AddOverload(forward_price, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            ForwardPriceFunction);
-	AddOverload(forward_price,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), ForwardPriceFunction);
-	FinanceRegisterFunction(loader, std::move(forward_price));
-	ScalarFunctionSet parity(FinanceFunctionName("fin_put_call_parity"));
-	AddOverload(parity,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), PutCallParityFunction);
-	AddOverload(parity,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), PutCallParityFunction);
-	FinanceRegisterFunction(loader, std::move(parity));
+	AddScalar(loader, "fin_option_payoff", {varchar, number, number}, number, OptionPayoffFunction);
+	AddScalar(loader, "fin_forward_price", {number, number, number, number}, number, ForwardPriceFunction);
+	AddScalar(loader, "fin_put_call_parity", {number, number, number, number, number, number, number}, number,
+	          PutCallParityFunction);
 	ScalarFunctionSet d1(FinanceFunctionName("fin_bsm_d1"));
-	AddOverload(d1, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                 FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMD1Function);
-	AddOverload(d1, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                 FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMD1Function);
-	AddOverload(d1, {OptionSpecType()}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMD1Function);
+	AddOverload(d1, {number, number, number, number, number, number}, number, BSMD1Function);
+	AddOverload(d1, {OptionSpecType()}, number, BSMD1Function);
 	FinanceRegisterFunction(loader, std::move(d1));
 	ScalarFunctionSet d2(FinanceFunctionName("fin_bsm_d2"));
-	AddOverload(d2, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                 FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMD2Function);
-	AddOverload(d2, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                 FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMD2Function);
-	AddOverload(d2, {OptionSpecType()}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMD2Function);
+	AddOverload(d2, {number, number, number, number, number, number}, number, BSMD2Function);
+	AddOverload(d2, {OptionSpecType()}, number, BSMD2Function);
 	FinanceRegisterFunction(loader, std::move(d2));
-	ScalarFunctionSet bsm_price(FinanceFunctionName("fin_bsm_price"));
-	AddOverload(bsm_price, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                        FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMPriceFunction);
-	AddOverload(bsm_price, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                        FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMPriceFunction);
-	AddOverload(bsm_price, {OptionSpecType()}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMPriceFunction);
-	FinanceRegisterFunction(loader, std::move(bsm_price));
-	ScalarFunctionSet bsm_delta(FinanceFunctionName("fin_bsm_delta"));
-	AddOverload(bsm_delta, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                        FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMDeltaFunction);
-	AddOverload(bsm_delta, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                        FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMDeltaFunction);
-	AddOverload(bsm_delta, {OptionSpecType()}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMDeltaFunction);
-	FinanceRegisterFunction(loader, std::move(bsm_delta));
+	RegisterOptionFunction(loader, "fin_bsm_price", BSMPriceFunction);
+	RegisterOptionFunction(loader, "fin_bsm_delta", BSMDeltaFunction);
 	ScalarFunctionSet gamma(FinanceFunctionName("fin_bsm_gamma"));
-	AddOverload(gamma, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                    FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMGammaFunction);
-	AddOverload(gamma, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                    FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMGammaFunction);
-	AddOverload(gamma, {OptionSpecType()}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMGammaFunction);
+	AddOverload(gamma, {number, number, number, number, number, number}, number, BSMGammaFunction);
+	AddOverload(gamma, {OptionSpecType()}, number, BSMGammaFunction);
 	FinanceRegisterFunction(loader, std::move(gamma));
-	ScalarFunctionSet bsm_vega(FinanceFunctionName("fin_bsm_vega"));
-	AddOverload(bsm_vega, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                       FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMVegaFunction);
-	AddOverload(bsm_vega, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                       FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMVegaFunction);
-	AddOverload(bsm_vega, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                       FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMVegaFunction);
-	AddOverload(bsm_vega, {OptionSpecType()}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMVegaFunction);
-	AddOverload(bsm_vega, {OptionSpecType(), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMVegaFunction);
-	FinanceRegisterFunction(loader, std::move(bsm_vega));
-	RegisterOptionFunction(loader, "fin_bsm_theta", BSMThetaFunction,
-	                       {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	                       {FinanceLogicalType(LogicalTypeId::VARCHAR)});
-	RegisterOptionFunction(loader, "fin_bsm_rho", BSMRhoFunction,
-	                       {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	                       {FinanceLogicalType(LogicalTypeId::VARCHAR)});
-	ScalarFunctionSet greeks(FinanceFunctionName("fin_bsm_greeks"));
-	AddOverload(greeks,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            GreeksType(), BSMGreeksFunction);
-	AddOverload(greeks,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            GreeksType(), BSMGreeksFunction);
-	AddOverload(greeks, {OptionSpecType()}, GreeksType(), BSMGreeksFunction);
-	FinanceRegisterFunction(loader, std::move(greeks));
-	ScalarFunctionSet all(FinanceFunctionName("fin_bsm_all"));
-	AddOverload(all,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            BSMAllType(), BSMAllFunction);
-	AddOverload(all,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            BSMAllType(), BSMAllFunction);
-	AddOverload(all, {OptionSpecType()}, BSMAllType(), BSMAllFunction);
-	FinanceRegisterFunction(loader, std::move(all));
+	RegisterOptionFunction(loader, "fin_bsm_vega", BSMVegaFunction, {varchar});
+	RegisterOptionFunction(loader, "fin_bsm_theta", BSMThetaFunction, {varchar});
+	RegisterOptionFunction(loader, "fin_bsm_rho", BSMRhoFunction, {varchar});
+	RegisterOptionFunction(loader, "fin_bsm_greeks", BSMGreeksFunction, {}, GreeksType());
+	RegisterOptionFunction(loader, "fin_bsm_all", BSMAllFunction, {}, BSMAllType());
 	ScalarFunctionSet iv(FinanceFunctionName("fin_bsm_implied_vol"));
-	AddOverload(iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMImpliedVolFunction);
-	AddOverload(iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMImpliedVolFunction);
-	AddOverload(iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMImpliedVolFunction);
-	AddOverload(iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMImpliedVolFunction);
-	AddOverload(iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMImpliedVolFunction);
-	AddOverload(iv, {OptionSpecType(), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), BSMImpliedVolFunction);
+	AddOverload(iv, {varchar, number, number, number, number, number, number, number, number, bigint}, number,
+	            BSMImpliedVolFunction);
+	AddOverload(iv, {OptionSpecType(), number}, number, BSMImpliedVolFunction);
 	FinanceRegisterFunction(loader, std::move(iv));
 	RegisterOptionFunction(loader, "fin_bsm_prob_itm", BSMProbITMFunction);
 	RegisterOptionFunction(loader, "fin_bsm_prob_touch", BSMProbTouchFunction);
@@ -335,142 +121,48 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	RegisterOptionFunction(loader, "fin_bsm_ultima", BSMHigherGreekScalar(HigherGreek::ULTIMA));
 	RegisterOptionFunction(loader, "fin_bsm_charm", BSMHigherGreekScalar(HigherGreek::CHARM));
 	RegisterOptionFunction(loader, "fin_bsm_color", BSMHigherGreekScalar(HigherGreek::COLOR));
-	ScalarFunctionSet price_dates(FinanceFunctionName("fin_bsm_price_dates"));
-	AddDateOverloads(price_dates,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DATE),
-	             FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMPriceDatesFunction);
-	AddDateOverloads(price_dates,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DATE),
-	             FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMPriceDatesFunction);
-	AddDateOverloads(price_dates,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DATE),
-	             FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BSMPriceDatesFunction);
-	FinanceRegisterFunction(loader, std::move(price_dates));
-	AddScalar(loader, "fin_black76_price",
-	          {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	           FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	          FinanceLogicalType(LogicalTypeId::DOUBLE), Black76PriceFunction);
-	AddScalar(loader, "fin_black76_greeks",
-	          {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	           FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	          GreeksType(), Black76GreeksFunction);
-	ScalarFunctionSet black_iv(FinanceFunctionName("fin_black76_implied_vol"));
-	AddOverload(black_iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), Black76ImpliedVolFunction);
-	AddOverload(black_iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), Black76ImpliedVolFunction);
-	AddOverload(black_iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), Black76ImpliedVolFunction);
-	FinanceRegisterFunction(loader, std::move(black_iv));
-	AddScalar(loader, "fin_bachelier_price",
-	          {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	           FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	          FinanceLogicalType(LogicalTypeId::DOUBLE), BachelierPriceFunction);
-	AddScalar(loader, "fin_bachelier_greeks",
-	          {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	           FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	          GreeksType(), BachelierGreeksFunction);
+	AddDateScalar(loader, "fin_bsm_price_dates", {varchar, number, number, date, date, number, number, number, varchar}, number,
+	                 BSMPriceDatesFunction);
+	AddScalar(loader, "fin_black76_price", {varchar, number, number, number, number, number}, number,
+	          Black76PriceFunction);
+	AddScalar(loader, "fin_black76_greeks", {varchar, number, number, number, number, number}, GreeksType(),
+	          Black76GreeksFunction);
+	AddScalar(loader, "fin_black76_implied_vol", {varchar, number, number, number, number, number, number, number},
+	          number, Black76ImpliedVolFunction);
+	AddScalar(loader, "fin_bachelier_price", {varchar, number, number, number, number, number}, number,
+	          BachelierPriceFunction);
+	AddScalar(loader, "fin_bachelier_greeks", {varchar, number, number, number, number, number}, GreeksType(),
+	          BachelierGreeksFunction);
 	ScalarFunctionSet bach_iv(FinanceFunctionName("fin_bachelier_implied_vol"));
-	AddOverload(bach_iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BachelierImpliedVolFunction);
-	AddOverload(bach_iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BachelierImpliedVolFunction);
-	AddOverload(bach_iv,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BachelierImpliedVolFunction);
+	AddOverload(bach_iv, {varchar, number, number, number, number, number}, number, BachelierImpliedVolFunction);
+	AddOverload(bach_iv, {varchar, number, number, number, number, number, number}, number,
+	            BachelierImpliedVolFunction);
+	AddOverload(bach_iv, {varchar, number, number, number, number, number, number, number}, number,
+	            BachelierImpliedVolFunction);
 	FinanceRegisterFunction(loader, std::move(bach_iv));
-	ScalarFunctionSet binomial(FinanceFunctionName("fin_binomial_price"));
-	AddOverload(binomial, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                       FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BinomialPriceFunction);
-	AddOverload(binomial, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                       FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BinomialPriceFunction);
-	AddOverload(binomial, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                       FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BinomialPriceFunction);
-	AddOverload(binomial,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BinomialPriceFunction);
-	AddOverload(binomial,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BIGINT),
-	             FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BinomialPriceFunction);
-	FinanceRegisterFunction(loader, std::move(binomial));
-	ScalarFunctionSet digital(FinanceFunctionName("fin_digital_price"));
-	AddOverload(digital, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                      FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), DigitalPriceFunction);
-	AddOverload(digital, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                      FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), DigitalPriceFunction);
-	AddOverload(digital, {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	                      FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), DigitalPriceFunction);
-	AddOverload(digital, {OptionSpecType()}, FinanceLogicalType(LogicalTypeId::DOUBLE), DigitalPriceFunction);
-	AddOverload(digital, {OptionSpecType(), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE), DigitalPriceFunction);
-	FinanceRegisterFunction(loader, std::move(digital));
+	AddScalar(loader, "fin_binomial_price",
+	          {varchar, number, number, number, number, number, number, bigint, varchar, varchar}, number,
+	          BinomialPriceFunction);
+	RegisterOptionFunction(loader, "fin_digital_price", DigitalPriceFunction, {number});
 	RegisterOptionFunction(loader, "fin_asset_or_nothing_price", AssetOrNothingPriceFunction);
 	RegisterOptionFunction(loader, "fin_asian_geometric_price", AsianGeometricPriceFunction);
 	ScalarFunctionSet barrier(FinanceFunctionName("fin_barrier_price"));
-	AddOverload(barrier,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BarrierPriceFunction);
-	AddOverload(barrier,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BarrierPriceFunction);
-	AddOverload(barrier,
-	            {FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), BarrierPriceFunction);
+	AddOverload(barrier, {varchar, varchar, number, number, number, number, number, number}, number,
+	            BarrierPriceFunction);
+	AddOverload(barrier, {varchar, varchar, number, number, number, number, number, number, number, number}, number,
+	            BarrierPriceFunction);
 	FinanceRegisterFunction(loader, std::move(barrier));
-	ScalarFunctionSet sabr(FinanceFunctionName("fin_sabr_vol"));
-	AddOverload(sabr,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), SABRVolFunction);
-	AddOverload(sabr,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	             FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::DOUBLE), SABRVolFunction);
-	FinanceRegisterFunction(loader, std::move(sabr));
-	AddScalar(loader, "fin_svi_total_variance",
-	          {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	           FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	          FinanceLogicalType(LogicalTypeId::DOUBLE), SviTotalVarianceFunction);
-	AddScalar(loader, "fin_svi_vol",
-	          {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE),
-	           FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	          FinanceLogicalType(LogicalTypeId::DOUBLE), SviVolFunction);
+	AddScalar(loader, "fin_sabr_vol", {number, number, number, number, number, number, number, number}, number,
+	          SABRVolFunction);
+	AddScalar(loader, "fin_svi_total_variance", {number, number, number, number, number, number}, number,
+	          SviTotalVarianceFunction);
+	AddScalar(loader, "fin_svi_vol", {number, number, number, number, number, number, number}, number, SviVolFunction);
 
 	{
 		// Price transforms and microstructure scalars: standard NULL propagation.
 		auto add_market = [&](const char *name, idx_t arity, scalar_function_t func) {
-			vector<LogicalType> arguments(arity, FinanceLogicalType(LogicalTypeId::DOUBLE));
-			ScalarFunction function(FinanceFunctionName(name), std::move(arguments),
-			                        FinanceLogicalType(LogicalTypeId::DOUBLE), std::move(func));
+			vector<LogicalType> arguments(arity, number);
+			ScalarFunction function(FinanceFunctionName(name), std::move(arguments), number, std::move(func));
 			FinanceRegisterFunction(loader, std::move(function));
 		};
 		add_market("fin_avg_price", 4, MarketScalarFunction<AvgPriceOp, 4>);
@@ -484,157 +176,100 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 		add_market("fin_microprice", 4, MarketScalarFunction<MicropriceOp, 4>);
 		add_market("fin_order_imbalance", 2, MarketScalarFunction<ImbalanceOp, 2>);
 		add_market("fin_queue_imbalance", 2, MarketScalarFunction<ImbalanceOp, 2>);
-		ScalarFunctionSet trade_sign(FinanceFunctionName("fin_trade_sign"));
-		for (idx_t arity = 3; arity <= 5; arity++) {
-			vector<LogicalType> arguments(std::min<idx_t>(arity, 4), FinanceLogicalType(LogicalTypeId::DOUBLE));
-			if (arity == 5) {
-				arguments.push_back(FinanceLogicalType(LogicalTypeId::VARCHAR));
-			}
-			ScalarFunction function(std::move(arguments), FinanceLogicalType(LogicalTypeId::DOUBLE), TradeSignFunction);
-			// The previous price may be NULL (tick test unavailable).
-			function.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
-			function.SetBindCallback(BindTradeSign);
-			trade_sign.AddFunction(std::move(function));
-		}
+		// The previous price may be NULL (tick test unavailable).
+		ScalarFunction trade_sign(FinanceFunctionName("fin_trade_sign"), {number, number, number, number, varchar}, number,
+		                          TradeSignFunction);
+		trade_sign.SetNullHandling(FunctionNullHandling::SPECIAL_HANDLING);
+		trade_sign.SetBindCallback(BindTradeSign);
 		FinanceRegisterFunction(loader, std::move(trade_sign));
 	}
 
-	auto double_list = LogicalType::LIST(FinanceLogicalType(LogicalTypeId::DOUBLE));
-	auto matrix_type = LogicalType::LIST(double_list);
-	AddScalar(loader, "finance_vector_multiply_internal", {double_list, double_list}, double_list,
+	AddScalar(loader, "finance_vector_multiply_internal", {numbers, numbers}, numbers,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { BinaryListFunction(args, state, result, BinaryListOp::MULTIPLY); });
-	AddScalar(loader, "fin_dot", {double_list, double_list}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_dot", {numbers, numbers}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { BinaryListFunction(args, state, result, BinaryListOp::DOT); });
-	AddScalar(loader, "fin_vector_sum", {double_list}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_vector_sum", {numbers}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { ListScalarFunction(args, state, result, ListOp::SUM); });
-	AddScalar(loader, "fin_vector_mean", {double_list}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_vector_mean", {numbers}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { ListScalarFunction(args, state, result, ListOp::MEAN); });
-	AddScalar(loader, "fin_vector_scale", {double_list, FinanceLogicalType(LogicalTypeId::DOUBLE)}, double_list,
+	AddScalar(loader, "fin_vector_scale", {numbers, number}, numbers,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { ListScalarFunction(args, state, result, ListOp::SCALE); });
-	AddScalar(loader, "fin_vector_add", {double_list, double_list}, double_list,
+	AddScalar(loader, "fin_vector_add", {numbers, numbers}, numbers,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { BinaryListFunction(args, state, result, BinaryListOp::ADD); });
-	AddScalar(loader, "fin_vector_sub", {double_list, double_list}, double_list,
+	AddScalar(loader, "fin_vector_sub", {numbers, numbers}, numbers,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { BinaryListFunction(args, state, result, BinaryListOp::SUB); });
-	AddScalar(loader, "fin_vector_normalize_sum", {double_list}, double_list,
+	AddScalar(loader, "fin_vector_normalize_sum", {numbers}, numbers,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { ListScalarFunction(args, state, result, ListOp::NORMALIZE); });
-	AddScalar(loader, "fin_turnover", {double_list, double_list}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_turnover", {numbers, numbers}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { BinaryListFunction(args, state, result, BinaryListOp::TURNOVER); });
-	ScalarFunctionSet equal_weights(FinanceFunctionName("fin_equal_weights"));
-		AddOverload(equal_weights, {FinanceLogicalType(LogicalTypeId::BIGINT)}, double_list, EqualWeightsFunction);
-	FinanceRegisterFunction(loader, std::move(equal_weights));
-	AddScalar(loader, "fin_inverse_vol_weights", {double_list}, double_list,
+	AddScalar(loader, "fin_equal_weights", {bigint}, numbers, EqualWeightsFunction);
+	AddScalar(loader, "fin_inverse_vol_weights", {numbers}, numbers,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { ListScalarFunction(args, state, result, ListOp::INVERSE_VOL); });
 	child_list_t<LogicalType> shape_children;
-	shape_children.emplace_back("rows", FinanceLogicalType(LogicalTypeId::BIGINT));
-	shape_children.emplace_back("cols", FinanceLogicalType(LogicalTypeId::BIGINT));
-	AddScalar(loader, "fin_matrix_shape", {matrix_type}, LogicalType::STRUCT(std::move(shape_children)), MatrixShapeFunction);
-	AddScalar(loader, "fin_matrix_transpose", {matrix_type}, matrix_type,
+	shape_children.emplace_back("rows", bigint);
+	shape_children.emplace_back("cols", bigint);
+	AddScalar(loader, "fin_matrix_shape", {matrix}, LogicalType::STRUCT(std::move(shape_children)),
+	          MatrixShapeFunction);
+	AddScalar(loader, "fin_matrix_transpose", {matrix}, matrix,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { MatrixNestedFunction(args, state, result, MatrixOp::TRANSPOSE); });
-	AddScalar(loader, "fin_matrix_vecmul", {matrix_type, double_list}, double_list,
-	          MatrixVecMulFunction);
-	AddScalar(loader, "fin_matrix_mul", {matrix_type, matrix_type}, matrix_type, MatrixMulFunction);
-	AddScalar(loader, "fin_matrix_cholesky", {matrix_type}, matrix_type,
+	AddScalar(loader, "fin_matrix_vecmul", {matrix, numbers}, numbers, MatrixVecMulFunction);
+	AddScalar(loader, "fin_matrix_mul", {matrix, matrix}, matrix, MatrixMulFunction);
+	AddScalar(loader, "fin_matrix_cholesky", {matrix}, matrix,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { MatrixNestedFunction(args, state, result, MatrixOp::CHOLESKY); });
-	ScalarFunctionSet matrix_psd(FinanceFunctionName("fin_matrix_is_psd"));
-	AddOverload(matrix_psd, {matrix_type}, FinanceLogicalType(LogicalTypeId::BOOLEAN), MatrixIsPsdFunction);
-	AddOverload(matrix_psd, {matrix_type, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), MatrixIsPsdFunction);
-	FinanceRegisterFunction(loader, std::move(matrix_psd));
-	ScalarFunctionSet nearest_psd(FinanceFunctionName("fin_nearest_psd"));
-	AddOverload(nearest_psd, {matrix_type}, matrix_type,
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { MatrixNestedFunction(args, state, result, MatrixOp::NEAREST_PSD); });
-	AddOverload(nearest_psd, {matrix_type, FinanceLogicalType(LogicalTypeId::VARCHAR)}, matrix_type,
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { MatrixNestedFunction(args, state, result, MatrixOp::NEAREST_PSD); });
-	FinanceRegisterFunction(loader, std::move(nearest_psd));
-	AddScalar(loader, "fin_portfolio_return", {double_list, double_list}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_matrix_is_psd", {matrix, number}, boolean, MatrixIsPsdFunction);
+	AddScalar(loader, "fin_nearest_psd", {matrix, varchar}, matrix,
+	          [](DataChunk &args, ExpressionState &state, Vector &result) { MatrixNestedFunction(args, state, result, MatrixOp::NEAREST_PSD); });
+	AddScalar(loader, "fin_portfolio_return", {numbers, numbers}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { BinaryListFunction(args, state, result, BinaryListOp::DOT); });
-	AddScalar(loader, "fin_portfolio_expected_return", {double_list, double_list}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_portfolio_expected_return", {numbers, numbers}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { BinaryListFunction(args, state, result, BinaryListOp::DOT); });
-	AddScalar(loader, "fin_portfolio_variance", {double_list, matrix_type}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_portfolio_variance", {numbers, matrix}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { PortfolioScalarFunction(args, state, result, PortfolioOp::VARIANCE); });
-	AddScalar(loader, "fin_portfolio_vol", {double_list, matrix_type}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "fin_portfolio_vol", {numbers, matrix}, number,
 	          [](DataChunk &args, ExpressionState &state, Vector &result) { PortfolioScalarFunction(args, state, result, PortfolioOp::VOL); });
-	ScalarFunctionSet portfolio_sharpe(FinanceFunctionName("fin_portfolio_sharpe"));
-	AddOverload(portfolio_sharpe, {double_list, double_list, matrix_type}, FinanceLogicalType(LogicalTypeId::DOUBLE), PortfolioSharpeFunction);
-	AddOverload(portfolio_sharpe, {double_list, double_list, matrix_type, FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
-	            PortfolioSharpeFunction);
-	FinanceRegisterFunction(loader, std::move(portfolio_sharpe));
+	AddScalar(loader, "fin_portfolio_sharpe", {numbers, numbers, matrix, number}, number,
+	          PortfolioSharpeFunction);
 	RegisterPortfolioOptimizerScalars(loader);
 
-	AddScalar(loader, "fin_validate_ohlc",
-	          {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, ValidationType(),
-	          ValidateOhlcFunction);
-	ScalarFunctionSet valid_return(FinanceFunctionName("fin_validate_return"));
-	AddOverload(valid_return, {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), ValidateReturnFunction);
-	AddOverload(valid_return, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), ValidateReturnFunction);
-	FinanceRegisterFunction(loader, std::move(valid_return));
-	AddScalar(loader, "fin_is_finite", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), IsFiniteFunction);
+	AddScalar(loader, "fin_validate_ohlc", {number, number, number, number}, ValidationType(), ValidateOhlcFunction);
+	AddScalar(loader, "fin_validate_return", {number, number}, boolean, ValidateReturnFunction);
+	AddScalar(loader, "fin_is_finite", {number}, boolean, IsFiniteFunction);
 	// Maps NaN and infinity to NULL. Aggregate macros wrap a single aggregate in it instead of a separate
 	// bool_or guard, which lets DuckDB also run them as window functions.
-	AddScalar(loader, "finance_finite_internal", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::DOUBLE),
+	AddScalar(loader, "finance_finite_internal", {number}, number,
 	          [](DataChunk &args, ExpressionState &, Vector &result) {
 		          ExecuteDouble(args, result, [](const PreparedInputs &input, idx_t row) { return input.GetDouble(0, row); });
 	          });
-	ScalarFunctionSet is_price(FinanceFunctionName("fin_is_price"));
-	AddOverload(is_price, {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), IsPriceFunction);
-	AddOverload(is_price, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BOOLEAN)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), IsPriceFunction);
-	FinanceRegisterFunction(loader, std::move(is_price));
-	ScalarFunctionSet is_rate(FinanceFunctionName("fin_is_rate"));
-	AddOverload(is_rate, {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), IsRateFunction);
-	AddOverload(is_rate, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::BOOLEAN)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), IsRateFunction);
-	FinanceRegisterFunction(loader, std::move(is_rate));
-	AddScalar(loader, "fin_is_vol", {FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), IsVolFunction);
-	ScalarFunctionSet outlier(FinanceFunctionName("fin_is_outlier_zscore"));
-	AddOverload(outlier, {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN),
-	            IsOutlierZScoreFunction);
-	AddOverload(outlier,
-	            {FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE), FinanceLogicalType(LogicalTypeId::DOUBLE)},
-	            FinanceLogicalType(LogicalTypeId::BOOLEAN), IsOutlierZScoreFunction);
-	FinanceRegisterFunction(loader, std::move(outlier));
-	AddScalar(loader, "fin_parse_option_kind", {FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::VARCHAR), ParseOptionKindFunction);
-	AddScalar(loader, "fin_parse_exercise_style", {FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::VARCHAR),
-	          ParseExerciseStyleFunction);
-	AddScalar(loader, "fin_parse_day_count", {FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::VARCHAR), ParseDayCountFunction);
-	AddScalar(loader, "fin_parse_compounding", {FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::VARCHAR), ParseCompoundingFunction);
-	AddScalar(loader, "fin_parse_return_method", {FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::VARCHAR), ParseReturnMethodFunction);
-	AddScalar(loader, "fin_normalize_currency", {FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::VARCHAR), NormalizeCurrencyFunction);
-	ScalarFunctionSet is_bd(FinanceFunctionName("fin_is_business_day"));
-	AddDateOverloads(is_bd, {FinanceLogicalType(LogicalTypeId::DATE)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), BusinessDayFunction);
-	AddDateOverloads(is_bd, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::BOOLEAN), BusinessDayFunction);
-	FinanceRegisterFunction(loader, std::move(is_bd));
+	AddScalar(loader, "fin_is_price", {number, boolean}, boolean, IsPriceFunction);
+	AddScalar(loader, "fin_is_rate", {number, boolean}, boolean, IsRateFunction);
+	AddScalar(loader, "fin_is_vol", {number}, boolean, IsVolFunction);
+	AddScalar(loader, "fin_is_outlier_zscore", {number, number, number, number}, boolean, IsOutlierZScoreFunction);
+	AddScalar(loader, "fin_parse_option_kind", {varchar}, varchar, ParseOptionKindFunction);
+	AddScalar(loader, "fin_parse_exercise_style", {varchar}, varchar, ParseExerciseStyleFunction);
+	AddScalar(loader, "fin_parse_day_count", {varchar}, varchar, ParseDayCountFunction);
+	AddScalar(loader, "fin_parse_compounding", {varchar}, varchar, ParseCompoundingFunction);
+	AddScalar(loader, "fin_parse_return_method", {varchar}, varchar, ParseReturnMethodFunction);
+	AddScalar(loader, "fin_normalize_currency", {varchar}, varchar, NormalizeCurrencyFunction);
+	AddDateScalar(loader, "fin_is_business_day", {date, varchar}, boolean, BusinessDayFunction);
 	ScalarFunctionSet next_bd(FinanceFunctionName("fin_next_business_day"));
-	AddDateOverloads(next_bd, {FinanceLogicalType(LogicalTypeId::DATE)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, 1); });
-	AddDateOverloads(next_bd, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::BIGINT)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, 1); });
-	AddDateOverloads(next_bd, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::BIGINT)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, 1); });
-	AddDateOverloads(next_bd, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, 1); });
+	AddDateOverloads(next_bd, {date, bigint}, date,
+	                 [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, 1); });
+	AddDateOverloads(next_bd, {date, varchar, bigint}, date,
+	                 [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, 1); });
 	FinanceRegisterFunction(loader, std::move(next_bd));
 	ScalarFunctionSet prev_bd(FinanceFunctionName("fin_prev_business_day"));
-	AddDateOverloads(prev_bd, {FinanceLogicalType(LogicalTypeId::DATE)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, -1); });
-	AddDateOverloads(prev_bd, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::BIGINT)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, -1); });
-	AddDateOverloads(prev_bd, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::BIGINT)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, -1); });
-	AddDateOverloads(prev_bd, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, -1); });
+	AddDateOverloads(prev_bd, {date, bigint}, date,
+	                 [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, -1); });
+	AddDateOverloads(prev_bd, {date, varchar, bigint}, date,
+	                 [](DataChunk &args, ExpressionState &state, Vector &result) { NextPrevBusinessDayFunction(args, state, result, -1); });
 	FinanceRegisterFunction(loader, std::move(prev_bd));
-	ScalarFunctionSet bd_between(FinanceFunctionName("fin_business_days_between"));
-	AddDateOverloads(bd_between, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE)}, FinanceLogicalType(LogicalTypeId::BIGINT), BusinessDaysBetweenFunction);
-	AddDateOverloads(bd_between, {FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::BIGINT),
-	            BusinessDaysBetweenFunction);
-	FinanceRegisterFunction(loader, std::move(bd_between));
+	AddDateScalar(loader, "fin_business_days_between", {date, date, varchar}, bigint, BusinessDaysBetweenFunction);
 	ScalarFunctionSet session_date(FinanceFunctionName("fin_session_date"));
-	AddInstantOverloads(session_date, {FinanceLogicalType(LogicalTypeId::TIMESTAMP), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DATE), SessionDateFunction);
-	AddOverload(session_date, {FinanceLogicalType(LogicalTypeId::TIMESTAMP), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::DATE),
-	            SessionDateFunction);
+	AddInstantOverloads(session_date, {timestamp, varchar}, date, SessionDateFunction);
+	AddOverload(session_date, {timestamp, varchar, varchar}, date, SessionDateFunction);
 	FinanceRegisterFunction(loader, std::move(session_date));
 	ScalarFunctionSet regular_session(FinanceFunctionName("fin_is_regular_session"));
-	AddInstantOverloads(regular_session, {FinanceLogicalType(LogicalTypeId::TIMESTAMP), FinanceLogicalType(LogicalTypeId::VARCHAR)}, FinanceLogicalType(LogicalTypeId::BOOLEAN),
-	            RegularSessionFunction);
-	AddOverload(regular_session, {FinanceLogicalType(LogicalTypeId::TIMESTAMP), FinanceLogicalType(LogicalTypeId::VARCHAR), FinanceLogicalType(LogicalTypeId::VARCHAR)},
-	            FinanceLogicalType(LogicalTypeId::BOOLEAN), RegularSessionFunction);
+	AddInstantOverloads(regular_session, {timestamp, varchar}, boolean, RegularSessionFunction);
+	AddOverload(regular_session, {timestamp, varchar, varchar}, boolean, RegularSessionFunction);
 	FinanceRegisterFunction(loader, std::move(regular_session));
 }

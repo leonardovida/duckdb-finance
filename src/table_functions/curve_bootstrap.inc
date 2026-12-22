@@ -488,15 +488,13 @@ static unique_ptr<TableRef> CurveBootstrapBindReplace(ClientContext &context, Ta
 
 static void RegisterCurveBootstrap(ExtensionLoader &loader, const string &name,
                                    table_function_bind_replace_t bind_replace) {
-	for (idx_t optional_count = 0; optional_count <= 1; optional_count++) {
-		vector<LogicalType> args(4 + optional_count, LogicalType::VARCHAR);
-		TableFunction function(FinanceFunctionName(name), std::move(args), nullptr, nullptr);
-		function.bind_replace = bind_replace;
-		function.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
-			options.Add("instrument_col", LogicalType::VARCHAR);
-			options.Add("start_col", LogicalType::VARCHAR);
-			options.Add("fixed_frequency", LogicalType::BIGINT);
-		});
-		FinanceRegisterFunction(loader, std::move(function));
-	}
+	TableFunction function(FinanceFunctionName(name), vector<LogicalType>(5, FinanceLogicalType(LogicalTypeId::VARCHAR)),
+	                       nullptr, nullptr);
+	function.bind_replace = bind_replace;
+	function.GetSignature().WithTypedKwargs("options", [](TypedKwargs &options) {
+		options.Add("instrument_col", FinanceLogicalType(LogicalTypeId::VARCHAR));
+		options.Add("start_col", FinanceLogicalType(LogicalTypeId::VARCHAR));
+		options.Add("fixed_frequency", FinanceLogicalType(LogicalTypeId::BIGINT));
+	});
+	FinanceRegisterFunction(loader, std::move(function));
 }
