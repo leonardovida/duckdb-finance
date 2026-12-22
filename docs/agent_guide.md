@@ -44,7 +44,7 @@ SELECT name, signature FROM fin_help() WHERE category = 'Options And Volatility 
 A misspelled name returns similar names. A question that no function matches
 in full returns the closest ones, so read the description before using a result.
 
-`fin_help` was added after 0.3.4. In older versions, or to see argument types,
+`fin_help` was added in 0.3.5. In older versions, or to see argument types,
 use DuckDB's catalog:
 
 ```sql

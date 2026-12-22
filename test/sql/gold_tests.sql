@@ -14,7 +14,7 @@ CREATE OR REPLACE MACRO assert_not_null(name, actual) AS
   CASE WHEN actual IS NOT NULL THEN 1 ELSE CAST(name AS INTEGER) END;
 
 SELECT assert_true('version prefix', starts_with(fin_version(), 'finance'));
-SELECT assert_eq('release version', fin_version(), 'finance 0.3.4');
+SELECT assert_eq('release version', fin_version(), 'finance 0.3.5');
 
 -- NULL inputs skip the entire liquidity row, even when another input is non-finite.
 CREATE TEMP TABLE liquidity_null_rows AS SELECT * FROM (VALUES
@@ -5233,7 +5233,7 @@ SELECT
   assert_eq('parametric var nan', fin_parametric_var('nan'::DOUBLE, 0.1), NULL),
   assert_eq('parametric cvar inf', fin_parametric_cvar(0.0, 'inf'::DOUBLE), NULL),
   assert_eq('bipower variation overflow',
-    (SELECT fin_bipower_variation(x) FROM (VALUES (1e308), (-1e308), (1e308)) t(x)), NULL),
+    (SELECT fin_bipower_variation(x, 1e300) FROM (VALUES (1e10), (-1e10), (1e10)) t(x)), NULL),
   assert_eq('money round nan', fin_money_round('nan'::DOUBLE), NULL),
   assert_eq('cents to money nan', fin_cents_to_money('nan'::DOUBLE), NULL),
   assert_eq('money to cents inf', fin_money_to_cents('inf'::DOUBLE), NULL);
