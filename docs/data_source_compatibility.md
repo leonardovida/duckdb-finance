@@ -46,6 +46,11 @@ For option feeds with expiry dates, normalize once and reuse the generated
 `option_spec` for pricing and Greeks:
 
 ```sql
+CREATE OR REPLACE TABLE raw_options AS
+FROM (VALUES
+  ('C', 100.0, 105.0, DATE '2026-12-18', DATE '2026-06-18', 0.05, 0.22, 0.01)
+) t(cp, underlying_px, strike_px, expiry_dt, valuation_dt, zero_rate, iv, q);
+
 CREATE OR REPLACE VIEW canonical_options AS
 SELECT *
 FROM fin_normalize_option_chain(
@@ -74,6 +79,12 @@ FROM canonical_options;
 For real portfolios, prefer table-shaped functions over list literals:
 
 ```sql
+CREATE OR REPLACE TABLE portfolio_inputs AS
+FROM (VALUES ('AAA', 0.6, 0.08), ('BBB', 0.4, 0.05)) t(asset_id, weight, expected_return);
+
+CREATE OR REPLACE TABLE covariance_rows AS
+FROM (VALUES ('AAA', 'AAA', 0.04), ('AAA', 'BBB', 0.006), ('BBB', 'BBB', 0.09)) t(asset_i, asset_j, covariance);
+
 SELECT *
 FROM fin_portfolio_return_table('portfolio_inputs', 'asset_id', 'weight', 'expected_return');
 

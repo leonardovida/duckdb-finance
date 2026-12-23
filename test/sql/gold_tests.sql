@@ -5307,3 +5307,38 @@ WHERE fin_trade_sign((b + k) / 100.0::DOUBLE, b / 100.0::DOUBLE, (b + 2 * k) / 1
 SELECT
   assert_eq('trade sign just above mid', fin_trade_sign(10.0201, 10.01, 10.03), 1.0),
   assert_eq('trade sign mid uptick', fin_trade_sign(10.02, 10.01, 10.03, 10.01), 1.0);
+
+-- Optimizer weights do not depend on the units of the returns.
+SELECT assert_eq('optimizer unit invariance', count(*), 0)
+FROM (SELECT weight, asset_idx FROM fin_portfolio_optimize([0.1, 0.2, 0.15],
+    [[0.04, 0.01, 0.0], [0.01, 0.09, 0.02], [0.0, 0.02, 0.05]], 'target_return', target_return := 0.16)) a
+JOIN (SELECT weight, asset_idx FROM fin_portfolio_optimize([1e5, 2e5, 1.5e5],
+    [[4e10, 1e10, 0.0], [1e10, 9e10, 2e10], [0.0, 2e10, 5e10]], 'target_return', target_return := 1.6e5)) b
+USING (asset_idx) WHERE abs(a.weight - b.weight) > 1e-12;
+SELECT assert_eq('optimizer target vol unit invariance', count(*), 0)
+FROM (SELECT weight, asset_idx FROM fin_portfolio_optimize([0.1, 0.2],
+    [[0.04, 0.01], [0.01, 0.09]], 'target_vol', target_vol := 0.25)) a
+JOIN (SELECT weight, asset_idx FROM fin_portfolio_optimize([1e5, 2e5],
+    [[4e10, 1e10], [1e10, 9e10]], 'target_vol', target_vol := 2.5e5)) b
+USING (asset_idx) WHERE abs(a.weight - b.weight) > 1e-9;
+
+-- Nanosecond epochs and 64-bit ids above 2^53 order rows exactly, like small integers.
+CREATE OR REPLACE TEMP TABLE gold_order_keys AS
+SELECT i, sin(i * 1.7) AS x, cos(i * 1.3) AS y, 'a' || (i % 2) AS asset, i // 2 AS d,
+  1767225600000000000 + i AS ns, 1767225600000000000 + i // 2 AS d_ns FROM range(80) t(i);
+SELECT
+  assert_eq('autocorr ns key', fin_autocorr(x, ns), fin_autocorr(x, i)),
+  assert_eq('autocorr negative key', fin_autocorr(x, ns - 3600000000000000000), fin_autocorr(x, i)),
+  assert_eq('autocorr timestamp_ns key', fin_autocorr(x, make_timestamp_ns(ns)), fin_autocorr(x, i)),
+  assert_eq('autocorr hugeint key', fin_autocorr(x, ns::HUGEINT), fin_autocorr(x, i)),
+  assert_eq('autocorr ubigint key', fin_autocorr(x, ns::UBIGINT), fin_autocorr(x, i)),
+  assert_eq('crosscorr ns key', fin_crosscorr(x, y, ns, 1), fin_crosscorr(x, y, i, 1)),
+  assert_eq('hurst ns key', fin_hurst(x, ns), fin_hurst(x, i)),
+  assert_eq('adf ns key', fin_adf(x, ns).stat, fin_adf(x, i).stat),
+  assert_eq('ljung box ns key', fin_ljung_box(x, ns).stat, fin_ljung_box(x, i).stat),
+  assert_eq('newey west ns key', fin_newey_west_tstat(y, x, ns), fin_newey_west_tstat(y, x, i)),
+  assert_eq('rolling zscore ns key', fin_rolling_zscore(x, ns), fin_rolling_zscore(x, i)),
+  assert_eq('factor turnover ns key', fin_factor_turnover(d_ns, asset, x), fin_factor_turnover(d, asset, x)),
+  assert_eq('cov matrix ns key', fin_cov_matrix(d_ns, asset, x), fin_cov_matrix(d, asset, x)),
+  assert_eq('cov matrix timestamp_ns key', fin_cov_matrix(make_timestamp_ns(d_ns), asset, x), fin_cov_matrix(d, asset, x))
+FROM gold_order_keys;

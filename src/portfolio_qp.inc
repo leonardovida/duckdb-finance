@@ -16,6 +16,9 @@ struct PortfolioQPConfig {
 	double target_return = std::numeric_limits<double>::quiet_NaN();
 	double target_vol = std::numeric_limits<double>::quiet_NaN();
 	double risk_aversion = 1.0;
+	// Units that PortfolioOptimizeSolve divided out; error messages multiply them back.
+	double return_unit = 1.0;
+	double vol_unit = 1.0;
 };
 
 // Optional optimizer arguments after (mu, cov); NULL means the default.
@@ -555,7 +558,7 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 		    (lo_bounded && target < PortfolioQPDot(mu, lo) - ret_tol) ||
 		    (PortfolioMuIsConstant(mu) && std::fabs(target - mu[0]) > ret_tol)) {
 			throw InvalidInputException("%s: target_return %g is not attainable with these bounds", function_name,
-			                            target);
+			                            target * config.return_unit);
 		}
 		auto start = lo_bounded ? lo : (hi_bounded ? hi : PortfolioFeasiblePoint(mu, bounds));
 		auto start_return = PortfolioQPDot(mu, start);
@@ -594,7 +597,7 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 		auto vol_mv = std::sqrt(PortfolioQPVariance(cov, w_mv));
 		if (target < vol_mv * (1.0 - 1e-12)) {
 			throw InvalidInputException("%s: target_vol %g is below the minimum attainable volatility %g",
-			                            function_name, target, vol_mv);
+			                            function_name, target * config.vol_unit, vol_mv * config.vol_unit);
 		}
 		if (target <= vol_mv * (1.0 + 1e-12) || PortfolioMuIsConstant(mu)) {
 			return w_mv;
@@ -746,8 +749,40 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 	return y;
 }
 
-static vector<double> PortfolioOptimizeSolve(const vector<double> &mu, const vector<vector<double>> &cov,
-                                             const PortfolioQPConfig &config, const string &function_name) {
+// The power of two at or below a positive finite value, 1 otherwise.
+static double PortfolioBinaryUnit(double value) {
+	return value > 0.0 && std::isfinite(value) ? std::ldexp(1.0, std::ilogb(value)) : 1.0;
+}
+
+static vector<double> PortfolioOptimizeSolve(vector<double> mu, vector<vector<double>> cov, PortfolioQPConfig config,
+                                             const string &function_name) {
+	// The KKT systems mix covariances and returns with unit constraint rows, so their pivot tolerances need
+	// inputs of order one: returns in percent or profits in currency would otherwise look singular. The weights
+	// do not depend on the units, and powers of two divide out without rounding.
+	double largest_return = 0.0;
+	for (auto value : mu) {
+		largest_return = std::max(largest_return, std::fabs(value));
+	}
+	double largest_vol = 0.0;
+	for (idx_t i = 0; i < cov.size(); i++) {
+		if (i < cov[i].size() && cov[i][i] > 0.0) {
+			largest_vol = std::max(largest_vol, std::sqrt(cov[i][i]));
+		}
+	}
+	config.return_unit = PortfolioBinaryUnit(largest_return);
+	config.vol_unit = PortfolioBinaryUnit(largest_vol);
+	for (auto &value : mu) {
+		value /= config.return_unit;
+	}
+	for (auto &row : cov) {
+		for (auto &value : row) {
+			value = value / config.vol_unit / config.vol_unit;
+		}
+	}
+	config.risk_free /= config.return_unit;
+	config.target_return /= config.return_unit;
+	config.target_vol /= config.vol_unit;
+	config.risk_aversion = config.risk_aversion * config.vol_unit / config.return_unit * config.vol_unit;
 	auto weights = PortfolioOptimizeSolveRaw(mu, cov, config, function_name);
 	// Snap rounding residue onto the bounds (for example 1e-17 for an excluded asset).
 	auto lb = std::isnan(config.min_weight) ? (config.long_only ? 0.0 : -std::numeric_limits<double>::infinity())

@@ -124,6 +124,12 @@ FROM shocked;
 For portfolio risk, normalize first and aggregate second:
 
 ```sql
+CREATE OR REPLACE TABLE desk_risk AS
+FROM (VALUES
+  ('rates', 'T1', 10, 101.2, -0.045),
+  ('rates', 'T2', -5, 99.8, -0.081)
+) t(portfolio_id, trade_id, quantity, pv, dv01_usd);
+
 WITH normalized AS (
   SELECT
     portfolio_id,

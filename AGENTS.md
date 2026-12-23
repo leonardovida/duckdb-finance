@@ -73,7 +73,8 @@ git clone --depth 1 --branch v2.0.1 https://github.com/duckdb/duckdb.git ../duck
 | `make sqllogictest` | Runs `test/sql/*.test` through the CLI. | Yes |
 | `make function-examples` | Runs every example and checks `duckdb_functions()` metadata. | Yes |
 | `make check-function-defaults` | Checks that every documented default is what the function uses. | Yes |
-| `make test` | Smoke, sqllogictest, gold, function examples, defaults, covariance example. | Yes |
+| `make doc-examples` | Runs every SQL block of the README and the docs pages. | Yes |
+| `make test` | Smoke, sqllogictest, gold, function examples, defaults, docs examples, covariance example. | Yes |
 | `make check` | `ci-static` checks, then `make test`, then the aggregate numerics check. | Yes |
 
 Every target accepts `DUCKDB_ROOT=/path/to/duckdb`.
