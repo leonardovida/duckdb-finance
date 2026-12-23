@@ -2,7 +2,8 @@
 """Run every ```sql block of the README and the documentation pages against the built extension.
 
 Each page runs in one fresh session, in page order, so a block may use tables that an earlier block on the same page
-created. Blocks that install from a network or read the reader's own files are skipped.
+created. Blocks that use a network, another extension or the reader's own files are skipped, and DuckDB may not install
+an extension by itself, so the check gives the same result on every machine.
 """
 import argparse
 import re
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The reference has one-line usages in table rows; docs/function_examples.sql holds its runnable examples.
 SKIPPED_PAGES = {"function_reference.md"}
 SQL_BLOCK = re.compile(r"^```sql\n(.*?)^```", re.M | re.S)
-EXTERNAL = re.compile(r"\b(INSTALL|ATTACH|read_csv|read_parquet|read_json)\b|\.(csv|parquet)'", re.I)
+EXTERNAL = re.compile(r"\b(INSTALL|ATTACH|read_csv|read_parquet|read_json|quack_serve)\b|\.(csv|parquet)'", re.I)
 
 
 def doc_pages() -> list[Path]:
@@ -29,7 +30,7 @@ def runnable_blocks(text: str) -> list[str]:
 
 
 def page_script(blocks: list[str], extension: str) -> str:
-    parts = [".bail on", f"LOAD {sql_literal(extension)};"]
+    parts = [".bail on", "SET autoinstall_known_extensions = false;", f"LOAD {sql_literal(extension)};"]
     for number, block in enumerate(blocks, 1):
         parts.append(f".print -- block {number}")
         parts.append(block.rstrip().rstrip(";") + "\n;" if not block.lstrip().startswith(".") else block.rstrip())
