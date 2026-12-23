@@ -109,7 +109,7 @@ function is called.
 | Time to expiry `ttm` | Year fraction. The caller converts dates with `fin_yearfrac`. |
 | Annualization | Observations per year, default 252. Pass 12 for monthly data, 52 for weekly. |
 | Risk-free rate, MAR, thresholds in risk aggregates | Annual decimal, converted to a per-period rate as `(1 + rate)^(1/annualization) - 1`. |
-| Currency | A label. No FX conversion happens unless you call an FX function. |
+| Currency | A label. No function converts between currencies; multiply by your own rate first. |
 | Notional | Pricing functions return per-unit values. Multiply by quantity yourself. |
 | Integer parameters | `BIGINT`; `INTEGER` columns bind. |
 | Date parameters | `DATE`, `TIMESTAMP`, or `TIMESTAMPTZ`; the time of day is dropped. |

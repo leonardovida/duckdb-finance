@@ -18,11 +18,28 @@ struct HelpBindData : public FunctionData {
 
 static constexpr idx_t HELP_PARTIAL_MATCHES = 10;
 
+//! A word without its plural s.
+static string HelpSingular(string word) {
+	if (word.size() > 3 && word.back() == 's' && word[word.size() - 2] != 's') {
+		word.pop_back();
+	}
+	return word;
+}
+
+//! The words of a function name after fin_.
+static vector<string> HelpNameWords(const FinanceFunctionMetadata &entry) {
+	auto words = StringUtil::Split(string(entry.name).substr(4), '_');
+	for (auto &word : words) {
+		word = HelpSingular(word);
+	}
+	return words;
+}
+
 //! Lower-case words without punctuation, filler words, or a plural s.
 static vector<string> HelpTerms(const string &query) {
 	static const unordered_set<string> FILLER = {"a",  "an",  "and", "at", "by",  "calculate", "compute", "fin",
-	                                             "for", "from", "how", "in", "of", "on",        "the",     "to",
-	                                             "with"};
+	                                             "for", "from", "how", "in", "is", "my",        "of",      "on",
+	                                             "or",  "the",  "to",  "two", "what", "with"};
 	vector<string> terms;
 	string word;
 	for (idx_t i = 0; i <= query.size(); i++) {
@@ -31,9 +48,7 @@ static vector<string> HelpTerms(const string &query) {
 			word += StringUtil::CharacterToLower(c);
 			continue;
 		}
-		if (word.size() > 3 && word.back() == 's' && word[word.size() - 2] != 's') {
-			word.pop_back();
-		}
+		word = HelpSingular(word);
 		if (!word.empty() && !FILLER.count(word)) {
 			terms.push_back(word);
 		}
@@ -42,11 +57,15 @@ static vector<string> HelpTerms(const string &query) {
 	return terms;
 }
 
-//! Whether the text contains the term. Terms of up to three letters must be whole words: "iv" is not in "dividend".
+//! Whether the text contains the term. Terms of up to three letters must be whole words, singular or plural: "iv" is
+//! not in "dividend".
 static bool HelpContains(const string &text, const string &term) {
 	auto lower = StringUtil::Lower(text);
 	for (auto start = lower.find(term); start != string::npos; start = lower.find(term, start + 1)) {
 		auto end = start + term.size();
+		if (end < lower.size() && lower[end] == 's') {
+			end++;
+		}
 		if (term.size() > 3 || ((start == 0 || !StringUtil::CharacterIsAlphaNumeric(lower[start - 1])) &&
 		                        (end == lower.size() || !StringUtil::CharacterIsAlphaNumeric(lower[end])))) {
 			return true;
@@ -55,12 +74,18 @@ static bool HelpContains(const string &text, const string &term) {
 	return false;
 }
 
+//! The description without the generated list of defaults, whose parameter names are not search words.
+static string HelpPurpose(const FinanceFunctionMetadata &entry) {
+	auto text = string(entry.description);
+	return text.substr(0, text.find(" Defaults: "));
+}
+
 //! How well one word describes a function: a part of its name, then its keywords and description, then its notes.
 static idx_t HelpScore(const FinanceFunctionMetadata &entry, const string &term) {
 	auto name = string(entry.name).substr(4);
-	auto parts = StringUtil::Split(name, '_');
-	if (std::find(parts.begin(), parts.end(), term) != parts.end()) {
-		return 8;
+	auto words = HelpNameWords(entry);
+	if (std::find(words.begin(), words.end(), term) != words.end()) {
+		return HelpContains(entry.keywords, term) ? 9 : 8;
 	}
 	if (HelpContains(name, term)) {
 		return 5;
@@ -68,15 +93,25 @@ static idx_t HelpScore(const FinanceFunctionMetadata &entry, const string &term)
 	if (HelpContains(entry.keywords, term)) {
 		return 6;
 	}
-	if (HelpContains(entry.description, term) || HelpContains(entry.category, term)) {
+	if (HelpContains(HelpPurpose(entry), term) || HelpContains(entry.category, term)) {
 		return 3;
 	}
 	return HelpContains(entry.returns, term) ? 1 : 0;
 }
 
+//! Whether the query has every word of the name: "beta to market" names fin_beta, not fin_alpha_beta.
+static bool HelpNamesFunction(const FinanceFunctionMetadata &entry, const vector<string> &terms) {
+	for (auto &word : HelpNameWords(entry)) {
+		if (std::find(terms.begin(), terms.end(), word) == terms.end()) {
+			return false;
+		}
+	}
+	return true;
+}
+
 //! Whether the whole query appears as a phrase, for example "value at risk".
 static bool HelpContainsPhrase(const FinanceFunctionMetadata &entry, const string &phrase) {
-	for (auto text : {string(entry.name), string(entry.keywords), string(entry.description)}) {
+	for (auto text : {string(entry.name), string(entry.keywords), HelpPurpose(entry)}) {
 		if (StringUtil::Contains(StringUtil::Lower(StringUtil::Replace(text, "_", " ")), phrase)) {
 			return true;
 		}
@@ -91,9 +126,13 @@ static vector<const FinanceFunctionMetadata *> SearchHelp(const string &query) {
 	}
 	auto exact = StringUtil::Lower(query);
 	StringUtil::Trim(exact);
+	const FinanceFunctionMetadata *named = nullptr;
 	for (auto entry : all) {
-		if (exact == entry->name || "fin_" + exact == entry->name) {
+		if (exact == entry->name) {
 			return {entry};
+		}
+		if ("fin_" + exact == entry->name) {
+			named = entry;
 		}
 	}
 	auto terms = HelpTerms(query);
@@ -116,6 +155,14 @@ static vector<const FinanceFunctionMetadata *> SearchHelp(const string &query) {
 		}
 		if (terms.size() > 1 && HelpContainsPhrase(*entry, exact)) {
 			match.score += 10;
+		}
+		if (HelpNamesFunction(*entry, terms)) {
+			match.score += 6;
+		}
+		if (entry == named) {
+			// A name without its prefix comes first, followed by the functions that mention it.
+			match.matched = terms.size();
+			match.score += 1000;
 		}
 		if (match.matched > 0) {
 			matches.push_back(match);

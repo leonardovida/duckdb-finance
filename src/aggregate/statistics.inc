@@ -428,6 +428,8 @@ struct StatHistoryState {
 	vector<double> *data;
 	FinWindowAux *window;
 	double params[3];
+	//! The function that set the parameters, for error messages.
+	const char *function;
 	bool params_set;
 	bool invalid;
 };
@@ -465,6 +467,7 @@ struct StatHistoryBase : public FinOperationDefaults {
 			state.params[i] = params[i];
 		}
 		state.params_set = true;
+		state.function = name;
 	}
 
 	template <class STATE, class OP>
@@ -473,12 +476,13 @@ struct StatHistoryBase : public FinOperationDefaults {
 		if (source.params_set) {
 			if (target.params_set && (target.params[0] != source.params[0] || target.params[1] != source.params[1] ||
 			                          target.params[2] != source.params[2])) {
-				throw InvalidInputException("Aggregate parameters must be constant within a group");
+				throw InvalidInputException("%s: parameters must be constant within a group", source.function);
 			}
 			target.params[0] = source.params[0];
 			target.params[1] = source.params[1];
 			target.params[2] = source.params[2];
 			target.params_set = true;
+			target.function = source.function;
 		}
 		target.data->insert(target.data->end(), source.data->begin(), source.data->end());
 	}
@@ -1031,6 +1035,27 @@ struct StatContingency {
 	vector<std::tuple<idx_t, idx_t, double>> cells;
 };
 
+// The sorted distinct values. Repeating categories are collected by insertion; once the values seen so far are mostly
+// distinct, sorting all of them is faster.
+static void StatDistinct(const vector<double> &values, vector<double> &distinct) {
+	static constexpr idx_t MAX_INSERTED = 64;
+	distinct.clear();
+	distinct.reserve(std::min<idx_t>(values.size(), MAX_INSERTED));
+	for (idx_t i = 0; i < values.size(); i++) {
+		auto position = std::lower_bound(distinct.begin(), distinct.end(), values[i]);
+		if (position != distinct.end() && *position == values[i]) {
+			continue;
+		}
+		if (distinct.size() >= std::min<idx_t>(MAX_INSERTED, 4 + i / 4)) {
+			distinct = values;
+			std::sort(distinct.begin(), distinct.end());
+			distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+			return;
+		}
+		distinct.insert(position, values[i]);
+	}
+}
+
 static void StatBuildContingency(const vector<double> &data, StatContingency &table) {
 	const idx_t n = data.size() / 2;
 	table.n = double(n);
@@ -1039,9 +1064,8 @@ static void StatBuildContingency(const vector<double> &data, StatContingency &ta
 		for (idx_t i = 0; i < n; i++) {
 			keys[i] = data[2 * i + column];
 		}
-		vector<double> sorted = keys;
-		std::sort(sorted.begin(), sorted.end());
-		sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+		vector<double> sorted;
+		StatDistinct(keys, sorted);
 		totals.assign(sorted.size(), 0.0);
 		codes.resize(n);
 		for (idx_t i = 0; i < n; i++) {
@@ -1052,12 +1076,25 @@ static void StatBuildContingency(const vector<double> &data, StatContingency &ta
 	vector<idx_t> rows, cols;
 	index_of(0, table.row_totals, rows);
 	index_of(1, table.col_totals, cols);
+	table.cells.clear();
+	const idx_t width = table.col_totals.size();
+	if (table.row_totals.size() <= (4 * n + 64) / std::max<idx_t>(width, 1)) {
+		vector<double> counts(table.row_totals.size() * width, 0.0);
+		for (idx_t i = 0; i < n; i++) {
+			counts[rows[i] * width + cols[i]] += 1.0;
+		}
+		for (idx_t cell = 0; cell < counts.size(); cell++) {
+			if (counts[cell] > 0.0) {
+				table.cells.emplace_back(cell / width, cell % width, counts[cell]);
+			}
+		}
+		return;
+	}
 	vector<std::pair<idx_t, idx_t>> pairs(n);
 	for (idx_t i = 0; i < n; i++) {
 		pairs[i] = {rows[i], cols[i]};
 	}
 	std::sort(pairs.begin(), pairs.end());
-	table.cells.clear();
 	idx_t i = 0;
 	while (i < n) {
 		idx_t j = i + 1;
