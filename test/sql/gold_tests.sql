@@ -5244,3 +5244,66 @@ SELECT
   assert_eq('cents to money bigint scale', fin_cents_to_money(12345, 3::BIGINT), 12.345),
   assert_near('quantile spread bigint buckets', fin_quantile_spread(i::DOUBLE, i / 10.0, 4::BIGINT), 1.5, 1e-12)
 FROM range(20) t(i);
+
+-- A constant series has no variance even when its value (0.1) is not exact in binary.
+SELECT
+  assert_eq('autocorr constant', fin_autocorr(x, i, 1), NULL),
+  assert_eq('crosscorr constant', fin_crosscorr(x, i::DOUBLE, i, 1), NULL),
+  assert_eq('hurst constant', fin_hurst(x, i), NULL),
+  assert_eq('ljung box constant', fin_ljung_box(x, i, 2), NULL),
+  assert_eq('anova constant', fin_anova_oneway(x, (i % 3)::VARCHAR), NULL),
+  assert_eq('newey west constant', fin_newey_west_tstat(x, i, 2), NULL),
+  assert_eq('factor ic constant', fin_factor_ic(x, i::DOUBLE, 'pearson'), NULL),
+  assert_eq('cci constant', fin_cci(x, x, x, 20 ORDER BY i), 0.0)
+FROM (SELECT i, 0.1::DOUBLE AS x FROM range(100) t(i));
+
+-- Ratios that overflow give NULL, not infinity or NaN.
+SELECT
+  assert_eq('gain to pain overflow', fin_gain_to_pain(r), NULL),
+  assert_eq('omega overflow', fin_omega_ratio(r), NULL),
+  assert_eq('payoff overflow', fin_payoff_ratio(r), NULL),
+  assert_eq('profit factor overflow', fin_profit_factor(r), NULL),
+  assert_eq('recovery overflow', fin_recovery_factor(r, i), NULL),
+  assert_eq('tail ratio overflow', fin_tail_ratio(r, 1.0, 0.0), NULL),
+  assert_eq('stable var overflow', fin_stable_var(r), NULL),
+  assert_eq('stable stddev overflow', fin_stable_stddev(r), NULL),
+  assert_eq('quarticity overflow', fin_realized_quarticity(r), NULL),
+  assert_eq('alpha overflow', fin_alpha(r, i / 100.0), NULL),
+  assert_eq('jensen alpha overflow', fin_jensen_alpha(r, i / 100.0), NULL),
+  assert_eq('up capture overflow', fin_up_capture(r, i / 100.0), NULL),
+  assert_eq('money weighted sum overflow', fin_money_weighted_sum(r, 10.0), NULL),
+  assert_eq('linear trend stderr overflow', fin_linear_trend(r, i::DOUBLE).stderr, NULL)
+FROM (VALUES (1, 1e308), (2, -0.01), (3, 1e308), (4, 0.02)) t(i, r);
+
+-- A non-finite price or volume makes the bar undefined.
+SELECT
+  assert_eq('ohlc nan price', fin_ohlc(p, i), NULL),
+  assert_eq('ohlcv nan price', fin_ohlcv(p, 1.0, i), NULL),
+  assert_eq('ohlcv inf volume', fin_ohlcv(1.0, CASE WHEN i = 2 THEN 'inf'::DOUBLE ELSE 1.0 END, i), NULL),
+  assert_eq('money weighted sum nan', fin_money_weighted_sum(p, 1.0), NULL),
+  assert_eq('ohlc finite', fin_ohlc(i::DOUBLE, i).high, 3.0)
+FROM (VALUES (1, 1.0::DOUBLE), (2, 'nan'), (3, 2.0)) t(i, p);
+
+-- Rates keep microsecond precision for present-day timestamps.
+SELECT assert_eq('rate over 100 microseconds', fin_rate(x, ts), 10000.0)
+FROM (VALUES (0.0, TIMESTAMP '2026-01-01 00:00:00'), (1.0, TIMESTAMP '2026-01-01 00:00:00.0001')) t(x, ts);
+SELECT assert_eq('grid rate over 100 microseconds', (SELECT value FROM fin_rate_to_grid(
+  '(SELECT TIMESTAMP ''2026-01-01'' + INTERVAL (i * 100) MICROSECOND AS ts, i::DOUBLE AS v FROM range(2) t(i))',
+  'ts', 'v', TIMESTAMP '2026-01-01', TIMESTAMP '2026-01-01 00:00:00.0001', INTERVAL 100 MICROSECOND)
+  ORDER BY ts DESC LIMIT 1), 10000.0);
+
+-- Assets with equal expected returns have a one-portfolio frontier.
+SELECT
+  assert_eq('frontier equal returns', (SELECT count(*) FROM fin_efficient_frontier([0.1, 0.1],
+    [[0.04, 0.01], [0.01, 0.09]], 5) WHERE abs(weights[1] - 8.0 / 11) < 1e-12), 5),
+  assert_eq('frontier equal returns with shorts', (SELECT count(*) FROM fin_efficient_frontier([0.1, 0.1],
+    [[0.04, 0.01], [0.01, 0.09]], 5, true) WHERE abs(weights[1] - 8.0 / 11) < 1e-12), 5),
+  assert_eq('frontier single asset', (SELECT count(weights) FROM fin_efficient_frontier([0.1], [[0.04]], 3)), 3);
+
+-- A trade at the midpoint uses the tick test even when the decimal midpoint is not exact in binary.
+SELECT assert_eq('trade sign midpoint rounding', count(*), 0)
+FROM range(1000, 1500) t(b), range(1, 6) u(k)
+WHERE fin_trade_sign((b + k) / 100.0::DOUBLE, b / 100.0::DOUBLE, (b + 2 * k) / 100.0::DOUBLE) <> 0;
+SELECT
+  assert_eq('trade sign just above mid', fin_trade_sign(10.0201, 10.01, 10.03), 1.0),
+  assert_eq('trade sign mid uptick', fin_trade_sign(10.02, 10.01, 10.03, 10.01), 1.0);

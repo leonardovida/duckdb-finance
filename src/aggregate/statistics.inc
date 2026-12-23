@@ -190,18 +190,27 @@ static double StatAverageRanks(const vector<double> &values, vector<double> &ran
 	return ties;
 }
 
+// Mean of n >= 1 values, summed as offsets from the first one. The mean of a
+// constant sample is then exactly that constant, so its deviations are exactly
+// zero and the zero-variance checks below see them (0.1 + 0.1 + ... over n is
+// not 0.1).
+template <class GET>
+static double StatMean(idx_t n, GET &&get) {
+	const double origin = get(0);
+	double sum = 0.0;
+	for (idx_t i = 1; i < n; i++) {
+		sum += get(i) - origin;
+	}
+	return origin + sum / double(n);
+}
+
 // Pearson correlation; NaN for fewer than two pairs or zero variance.
 static double StatPearson(const double *x, const double *y, idx_t n, idx_t stride_x = 1, idx_t stride_y = 1) {
 	if (n < 2) {
 		return StatNaN();
 	}
-	double mx = 0.0, my = 0.0;
-	for (idx_t i = 0; i < n; i++) {
-		mx += x[i * stride_x];
-		my += y[i * stride_y];
-	}
-	mx /= double(n);
-	my /= double(n);
+	const double mx = StatMean(n, [&](idx_t i) { return x[i * stride_x]; });
+	const double my = StatMean(n, [&](idx_t i) { return y[i * stride_y]; });
 	double sxx = 0.0, syy = 0.0, sxy = 0.0;
 	for (idx_t i = 0; i < n; i++) {
 		double dx = x[i * stride_x] - mx, dy = y[i * stride_y] - my;
@@ -354,13 +363,10 @@ static bool StatLeastSquares(const vector<double> &x, const vector<double> &y, i
 		const idx_t m = k - 1;
 		const double level = x[constant];
 		// Column j of the centered design is column j of x, skipping the constant column.
-		vector<double> mean(m, 0.0), centered(n * m), centered_y(n);
-		double mean_y = 0.0;
-		for (idx_t i = 0; i < n; i++) {
-			mean_y += y[i] / double(n);
-			for (idx_t a = 0; a < m; a++) {
-				mean[a] += x[i * k + a + (a >= constant ? 1 : 0)] / double(n);
-			}
+		vector<double> mean(m), centered(n * m), centered_y(n);
+		const double mean_y = StatMean(n, [&](idx_t i) { return y[i]; });
+		for (idx_t a = 0; a < m; a++) {
+			mean[a] = StatMean(n, [&](idx_t i) { return x[i * k + a + (a >= constant ? 1 : 0)]; });
 		}
 		for (idx_t i = 0; i < n; i++) {
 			centered_y[i] = y[i] - mean_y;
@@ -752,22 +758,19 @@ struct AnovaOperation : public StatHistoryBase {
 			rows[i] = {data[2 * i], data[2 * i + 1]};
 		}
 		std::sort(rows.begin(), rows.end());
-		double grand = 0.0;
-		for (auto &row : rows) {
-			grand += row.second;
+		if (n == 0) {
+			return false;
 		}
-		grand /= double(n);
+		const double grand = StatMean(n, [&](idx_t r) { return rows[r].second; });
 		double ssb = 0.0, ssw = 0.0, groups = 0.0;
 		idx_t i = 0;
 		while (i < n) {
 			idx_t j = i;
-			double mean = 0.0;
 			while (j < n && rows[j].first == rows[i].first) {
-				mean += rows[j].second;
 				j++;
 			}
-			double size = double(j - i);
-			mean /= size;
+			const double size = double(j - i);
+			const double mean = StatMean(j - i, [&](idx_t r) { return rows[i + r].second; });
 			for (idx_t k = i; k < j; k++) {
 				ssw += (rows[k].second - mean) * (rows[k].second - mean);
 			}
@@ -1355,11 +1358,7 @@ struct HurstOperation : public OrderedSeriesBase<1> {
 		for (idx_t size = 8; size <= n / 2; size *= 2) {
 			double rs_sum = 0.0, used = 0.0;
 			for (idx_t start = 0; start + size <= n; start += size) {
-				double mean = 0.0;
-				for (idx_t i = start; i < start + size; i++) {
-					mean += rows[i][1];
-				}
-				mean /= double(size);
+				const double mean = StatMean(size, [&](idx_t i) { return rows[start + i][1]; });
 				double cumulative = 0.0, lo = 0.0, hi = 0.0, ss = 0.0;
 				for (idx_t i = start; i < start + size; i++) {
 					double d = rows[i][1] - mean;
@@ -1583,11 +1582,7 @@ struct LjungBoxOperation : public OrderedSeriesBase<1> {
 		if (n <= h + 1) {
 			return false;
 		}
-		double mean = 0.0;
-		for (auto &row : rows) {
-			mean += row[1];
-		}
-		mean /= double(n);
+		const double mean = StatMean(n, [&](idx_t t) { return rows[t][1]; });
 		double denominator = 0.0;
 		for (auto &row : rows) {
 			denominator += (row[1] - mean) * (row[1] - mean);
@@ -1640,10 +1635,7 @@ struct NeweyWestOperation : public OrderedSeriesBase<2> {
 		vector<double> x(n * 2), y(n), beta, se, residuals, xtx_inv;
 		// The slope and its HAC variance do not depend on the origin of x. Centering keeps the sandwich below
 		// from cancelling for high-level regressors such as epoch seconds.
-		double mean_x = 0.0;
-		for (idx_t t = 0; t < n; t++) {
-			mean_x += rows[t][2] / double(n);
-		}
+		const double mean_x = StatMean(n, [&](idx_t t) { return rows[t][2]; });
 		for (idx_t t = 0; t < n; t++) {
 			y[t] = rows[t][1];
 			x[t * 2] = 1.0;
@@ -1841,12 +1833,10 @@ struct GarchFitOperation : public OrderedSeriesBase<1> {
 			return false;
 		}
 		vector<double> r2(n);
-		double mean = 0.0;
 		for (idx_t t = 0; t < n; t++) {
 			r2[t] = rows[t][1] * rows[t][1];
-			mean += rows[t][1];
 		}
-		mean /= double(n);
+		const double mean = StatMean(n, [&](idx_t t) { return rows[t][1]; });
 		double s2 = 0.0;
 		for (auto &row : rows) {
 			s2 += (row[1] - mean) * (row[1] - mean);
