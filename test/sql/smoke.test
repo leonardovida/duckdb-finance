@@ -909,3 +909,23 @@ statement error
 SELECT fin_cramers_v(i % 3, i % 5, i < 200000) FROM range(400000) t(i);
 ----
 fin_cramers_v: parameters must be constant within a group
+
+statement error
+SELECT fin_tail_ratio(r, 2.0) FROM (VALUES (0.01), (-0.02)) t(r)
+----
+fin_tail_ratio: upper_q and lower_q must be between 0 and 1
+
+statement error
+SELECT fin_tail_ratio(r, 0.95, -0.05) FROM (VALUES (0.01), (-0.02)) t(r)
+----
+fin_tail_ratio: upper_q and lower_q must be between 0 and 1
+
+statement error
+SELECT fin_expected_shortfall(r, 1.0) FROM (VALUES (0.01), (-0.02)) t(r)
+----
+fin_expected_shortfall: confidence must be finite and in (0, 1)
+
+statement error
+SELECT fin_expected_shortfall(r, 0.95, 'x') FROM (VALUES (0.01), (-0.02)) t(r)
+----
+fin_expected_shortfall: unknown method 'x'; supported methods are 'historical' and 'parametric'
