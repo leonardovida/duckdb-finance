@@ -898,3 +898,14 @@ statement error
 SELECT fin_sharpe(r, risk_free := -1) FROM (VALUES (0.01), (-0.02)) t(r)
 ----
 fin_sharpe: risk_free must be a finite annual rate greater than -1
+
+# Parallel threads that saw different parameters report the function as well.
+statement error
+SELECT fin_trimmed_mean(i, CASE WHEN i < 200000 THEN 0.1 ELSE 0.2 END, 0.9) FROM range(400000) t(i);
+----
+fin_trimmed_mean: parameters must be constant within a group
+
+statement error
+SELECT fin_cramers_v(i % 3, i % 5, i < 200000) FROM range(400000) t(i);
+----
+fin_cramers_v: parameters must be constant within a group

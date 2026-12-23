@@ -29,9 +29,27 @@ class LookupTests(unittest.TestCase):
             "bollinger bands": "fin_bbands",
             "candles": "fin_ohlc",
             "equity curve": "fin_nav",
+            "sharpe ratio": "fin_sharpe",
+            "discount factor": "fin_discount_factor",
+            "beta to market": "fin_beta",
+            "internal rate of return": "fin_irr",
+            "greeks": "fin_bsm_greeks",
+            "implied volatility": "fin_bsm_implied_vol",
+            "is the market open": "fin_is_regular_session",
+            "trading days between two dates": "fin_business_days_between",
+            "compound interest": "fin_future_value",
+            "buy or sell trade classification": "fin_trade_sign",
+            "ohlc bars": "fin_ohlc",
+            "log returns": "fin_log_return",
+            "percent change": "fin_pct_change",
         }.items():
             with self.subTest(query=query):
                 self.assertEqual(matches(self.entries, query)[0]["name"], expected)
+
+    def test_bare_name_comes_first_with_related_functions(self):
+        names = [row["name"] for row in matches(self.entries, "delta")]
+        self.assertEqual(names[0], "fin_delta")
+        self.assertIn("fin_bsm_delta", names)
 
     def test_partial_and_misspelled_queries_fall_back_to_the_closest_functions(self):
         partial = [row["name"] for row in matches(self.entries, "drawdown of my crypto wallet")]

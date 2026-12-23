@@ -8,6 +8,8 @@ struct HistoryState {
 	FinRankPartition *rank_partition; // window init state: the partition's rank index
 	FinRankFrame *rank_frame;         // window local state: the current frame
 	double parameters[3];
+	//! The function that set the parameters, for error messages.
+	const char *function;
 	bool parameters_set;
 	bool invalid;
 };
@@ -56,6 +58,7 @@ struct HistoryOperationBase : public FinOperationDefaults {
 		state.parameters[1] = parameters[1];
 		state.parameters[2] = parameters[2];
 		state.parameters_set = true;
+		state.function = name;
 	}
 
 	template <class STATE>
@@ -75,12 +78,13 @@ struct HistoryOperationBase : public FinOperationDefaults {
 		if (target.parameters_set &&
 		    (target.parameters[0] != source.parameters[0] || target.parameters[1] != source.parameters[1] ||
 		     target.parameters[2] != source.parameters[2])) {
-			throw InvalidInputException("Aggregate parameters must be constant within a group");
+			throw InvalidInputException("%s: parameters must be constant within a group", source.function);
 		}
 		target.parameters[0] = source.parameters[0];
 		target.parameters[1] = source.parameters[1];
 		target.parameters[2] = source.parameters[2];
 		target.parameters_set = true;
+		target.function = source.function;
 		target.invalid = target.invalid || source.invalid;
 		target.values->insert(target.values->end(), source.values->begin(), source.values->end());
 	}

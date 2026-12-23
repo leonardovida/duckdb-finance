@@ -5216,10 +5216,13 @@ JOIN fin_portfolio_optimize([0.1, 0.2], [[0.04, 0.01], [0.01, 0.09]], 'max_utili
 -- fin_help searches the reference: an exact name, every word, a phrase, or a misspelled name.
 SELECT
   assert_eq('help exact name', (SELECT count(*) FROM fin_help('fin_sharpe')), 1),
-  assert_eq('help signature shows defaults', (SELECT signature FROM fin_help('sharpe')),
+  assert_eq('help signature shows defaults', (SELECT signature FROM fin_help('sharpe') LIMIT 1),
     'fin_sharpe(r, risk_free := 0, annualization := 252)'),
   assert_eq('help phrase', (SELECT name FROM fin_help('value at risk') LIMIT 1), 'fin_var'),
   assert_eq('help keyword', (SELECT name FROM fin_help('Yield to maturity') LIMIT 1), 'fin_bond_ytm'),
+  assert_eq('help bare name first', (SELECT name FROM fin_help('delta') LIMIT 1), 'fin_delta'),
+  assert_true('help bare name lists related', (SELECT count(*) FROM fin_help('delta') WHERE name = 'fin_bsm_delta') = 1),
+  assert_eq('help question', (SELECT name FROM fin_help('is the market open') LIMIT 1), 'fin_is_regular_session'),
   assert_eq('help misspelled name', (SELECT name FROM fin_help('fin_volatilty') LIMIT 1), 'fin_volatility'),
   assert_eq('help without a match', (SELECT count(*) FROM fin_help('zzzqq')), 0),
   assert_true('help lists every function', (SELECT count(*) FROM fin_help())
@@ -5342,3 +5345,17 @@ SELECT
   assert_eq('cov matrix ns key', fin_cov_matrix(d_ns, asset, x), fin_cov_matrix(d, asset, x)),
   assert_eq('cov matrix timestamp_ns key', fin_cov_matrix(make_timestamp_ns(d_ns), asset, x), fin_cov_matrix(d, asset, x))
 FROM gold_order_keys;
+
+-- Results outside the DOUBLE range are NULL, never infinity or NaN.
+SELECT
+  assert_eq('nav overflow is NULL', fin_nav(r, 1e308), NULL),
+  assert_eq('nav non-finite start is NULL', fin_nav(r, 'inf'::DOUBLE), NULL),
+  assert_eq('log nav non-finite start is NULL', fin_log_nav(r, 'inf'::DOUBLE), NULL),
+  assert_eq('delta overflow is NULL', fin_delta(x, i), NULL),
+  assert_eq('delta of infinities is NULL', fin_delta('inf'::DOUBLE, i), NULL),
+  assert_eq('rate overflow is NULL', fin_rate(x, TIMESTAMP '2026-01-01' + to_seconds(i)), NULL),
+  assert_eq('ohlcv volume overflow is NULL', (fin_ohlcv(100.0, 1e308, i)).volume, NULL),
+  assert_eq('ttest overflow is NULL', fin_ttest_1samp(i, 1.7e308), NULL),
+  assert_eq('two-sample ttest overflow is NULL', fin_ttest_2samp(i + 1.7e308, i), NULL),
+  assert_eq('ztest overflow is NULL', fin_ztest_mean(i, 0.0, 1e-320), NULL)
+FROM (VALUES (1, 1.0, -1e308), (2, 1.0, 0.0), (3, 1.0, 1e308)) t(i, r, x);
