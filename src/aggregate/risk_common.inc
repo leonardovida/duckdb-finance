@@ -60,6 +60,28 @@ static double FinParseCachedText(FinTextCache &cache, idx_t column, string_t tex
 	return cache.code[column];
 }
 
+// Order keys are only compared, never used as numbers. Casting nanosecond epochs or 64-bit ids to DOUBLE would
+// round neighbouring keys above 2^53 to the same value, so integer keys map to the double with the same rank
+// instead: a strictly increasing function onto the normal doubles. It is exact up to 9.21e18; keys beyond that
+// share the last value.
+static double FinOrderKey(int64_t key) {
+	constexpr uint64_t FIRST_NORMAL = uint64_t(1) << 52;
+	constexpr uint64_t LAST_FINITE = 0x7FEFFFFFFFFFFFFFULL;
+	const auto magnitude = key < 0 ? uint64_t(0) - static_cast<uint64_t>(key) : static_cast<uint64_t>(key);
+	const auto bits = std::min(magnitude + FIRST_NORMAL, LAST_FINITE);
+	double result;
+	memcpy(&result, &bits, sizeof(result));
+	return key < 0 ? -result : result;
+}
+
+static double FinOrderKey(hugeint_t key) {
+	int64_t value;
+	if (!Hugeint::TryCast<int64_t>(key, value)) {
+		value = key.upper < 0 ? NumericLimits<int64_t>::Minimum() : NumericLimits<int64_t>::Maximum();
+	}
+	return FinOrderKey(value);
+}
+
 template <class OP>
 static void FinReadValue(const_data_ptr_t base, PhysicalType type, idx_t index, FinRow &row, idx_t column,
                          FinTextCache &cache) {
@@ -73,8 +95,13 @@ static void FinReadValue(const_data_ptr_t base, PhysicalType type, idx_t index, 
 	case PhysicalType::INT32:
 		row.v[column] = static_cast<double>(reinterpret_cast<const int32_t *>(base)[index]);
 		break;
-	case PhysicalType::INT64:
-		row.v[column] = static_cast<double>(reinterpret_cast<const int64_t *>(base)[index]);
+	case PhysicalType::INT64: {
+		const auto value = reinterpret_cast<const int64_t *>(base)[index];
+		row.v[column] = OP::IsOrderKey(column) ? FinOrderKey(value) : static_cast<double>(value);
+		break;
+	}
+	case PhysicalType::INT128:
+		row.v[column] = FinOrderKey(reinterpret_cast<const hugeint_t *>(base)[index]);
 		break;
 	case PhysicalType::INTERVAL: {
 		// Intervals (e.g. half-lives) are read as microseconds; months count as 30 days.
@@ -384,6 +411,10 @@ static unique_ptr<FunctionData> FinValidatingBind(BindAggregateFunctionInput &in
 
 // Default hooks for operations without text or extra parameter validation.
 struct FinOperationDefaults {
+	//! Whether a column only orders the rows (see FinOrderKey).
+	static bool IsOrderKey(idx_t) {
+		return false;
+	}
 	// True when the state is a plain value history: window replay then validates
 	// the configuration once and appends the remaining values directly.
 	static constexpr bool VALUE_REPLAY = false;

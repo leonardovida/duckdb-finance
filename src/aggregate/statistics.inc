@@ -1158,6 +1158,9 @@ struct CategoricalAssociationOperation : public StatHistoryBase {
 struct FactorTurnoverOperation : public StatHistoryBase {
 	static constexpr idx_t REQUIRED_ARGS = 3;
 	static constexpr idx_t CONFIG_START = 3;
+	static bool IsOrderKey(idx_t column) {
+		return column == 0;
+	}
 	static void ValidateParameter(idx_t, double value, bool valid) {
 		StatRequireInteger("fin_factor_turnover", "period", value, valid, 1.0);
 	}
@@ -1276,6 +1279,9 @@ template <idx_t VALUE_COUNT>
 struct OrderedSeriesBase : public StatHistoryBase {
 	static constexpr idx_t REQUIRED_ARGS = VALUE_COUNT + 1;
 	static constexpr idx_t CONFIG_START = VALUE_COUNT + 1;
+	static bool IsOrderKey(idx_t column) {
+		return column == VALUE_COUNT;
+	}
 	template <class STATE>
 	static bool Intake(STATE &state, const FinRow &row) {
 		for (idx_t c = 0; c <= VALUE_COUNT; c++) {

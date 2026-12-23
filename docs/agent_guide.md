@@ -113,6 +113,8 @@ function is called.
 | Notional | Pricing functions return per-unit values. Multiply by quantity yourself. |
 | Integer parameters | `BIGINT`; `INTEGER` columns bind. |
 | Date parameters | `DATE`, `TIMESTAMP`, or `TIMESTAMPTZ`; the time of day is dropped. |
+| Ordering argument `ts` | Integer, `DOUBLE`, `DATE`, `TIMESTAMP`, `TIMESTAMP_NS`, or `TIMESTAMPTZ`. Nanosecond epochs and 64-bit ids order exactly. |
+| Numeric time in `fin_twap` and the `fin_exp_decay_*` family | Read as `DOUBLE`, which resolves a present-day nanosecond epoch to 256 ns. Subtract a start value first for tick data. |
 | Option kind | `'call'` or `'put'`. |
 | Vectors and matrices | `DOUBLE[]` and `DOUBLE[][]`, for example `[[0.04, 0.01], [0.01, 0.09]]`. |
 
@@ -155,7 +157,8 @@ the result.
    `fin_normalize_returns`, `fin_tick_bars`, `fin_bootstrap_curve`, and
    `fin_portfolio_return_table` take the table or view name and its column
    names as strings: `fin_tick_bars('trades', 'ts', 'price', 100)`.
-   Wrap a file scan or subquery in a view first.
+   For a file scan or subquery, pass a parenthesized query as the name:
+   `fin_tick_bars('(FROM read_parquet(''trades.parquet''))', 'ts', 'price', 100)`.
 7. **Windowing a multi-aggregate macro.** Macros that combine several
    aggregates (for example `fin_calmar`) cannot run with `OVER`. Use a native
    aggregate, or a correlated subquery over the frame rows.

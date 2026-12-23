@@ -247,6 +247,9 @@ struct RollingZscoreState {
 
 struct RollingZscoreOperation : public FinOperationDefaults {
 	static constexpr idx_t REQUIRED_ARGS = 2;
+	static bool IsOrderKey(idx_t column) {
+		return column == 1;
+	}
 	static constexpr bool ORDER_DEPENDENT = false;
 	static constexpr bool WINDOW_INCREMENTAL = true;
 
@@ -305,7 +308,9 @@ struct RollingZscoreOperation : public FinOperationDefaults {
 static vector<LogicalType> StatOrderKeyTypes() {
 	return {FinanceLogicalType(LogicalTypeId::BIGINT), FinanceLogicalType(LogicalTypeId::DOUBLE),
 	        FinanceLogicalType(LogicalTypeId::DATE), FinanceLogicalType(LogicalTypeId::TIMESTAMP),
-	        FinanceLogicalType(LogicalTypeId::TIMESTAMP_TZ)};
+	        FinanceLogicalType(LogicalTypeId::TIMESTAMP_TZ),
+	        // Exact overloads for keys that would otherwise bind through a lossy cast (see value_at_key.inc).
+	        FinanceLogicalType(LogicalTypeId::TIMESTAMP_NS), FinanceLogicalType(LogicalTypeId::HUGEINT)};
 }
 
 //===--------------------------------------------------------------------===//
@@ -665,7 +670,9 @@ static double StatReadKey(const UnifiedVectorFormat &format, PhysicalType type, 
 	case PhysicalType::INT32:
 		return double(UnifiedVectorFormat::GetData<int32_t>(format)[index]);
 	case PhysicalType::INT64:
-		return double(UnifiedVectorFormat::GetData<int64_t>(format)[index]);
+		return FinOrderKey(UnifiedVectorFormat::GetData<int64_t>(format)[index]);
+	case PhysicalType::INT128:
+		return FinOrderKey(UnifiedVectorFormat::GetData<hugeint_t>(format)[index]);
 	case PhysicalType::DOUBLE:
 		return UnifiedVectorFormat::GetData<double>(format)[index];
 	default:

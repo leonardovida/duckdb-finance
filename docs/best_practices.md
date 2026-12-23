@@ -115,6 +115,12 @@ External feeds rarely agree on names or units. Create a canonical view before
 running analytics:
 
 ```sql
+CREATE OR REPLACE TABLE raw_returns AS
+FROM (VALUES
+  (DATE '2026-01-02', 'AAA', 0.010),
+  (DATE '2026-01-05', 'AAA', -0.004)
+) t(trade_date, ticker, return_1d);
+
 CREATE OR REPLACE VIEW canonical_returns AS
 SELECT *
 FROM fin_normalize_returns('raw_returns', 'trade_date', 'ticker', 'return_1d');

@@ -73,8 +73,46 @@ static idx_t TechPeriod(double value) {
 //===--------------------------------------------------------------------===//
 // Building blocks
 //===--------------------------------------------------------------------===//
-// A fixed-capacity FIFO stored at `offset` in the state's heap block. Offsets
-// (not pointers) keep kernels trivially copyable.
+// Sums term(0) + ... + term(n - 1) in four interleaved partial sums, which compilers turn into vector code. Lanes
+// depend only on the logical index, so equal windows give bit-identical sums.
+template <class TERM>
+static double TechSum(idx_t n, TERM &&term) {
+	double lanes[4] = {0.0, 0.0, 0.0, 0.0};
+	idx_t i = 0;
+	for (; i + 4 <= n; i += 4) {
+		for (idx_t k = 0; k < 4; k++) {
+			lanes[k] += term(i + k);
+		}
+	}
+	double tail = 0.0;
+	for (; i < n; i++) {
+		tail += term(i);
+	}
+	return ((lanes[0] + lanes[2]) + (lanes[1] + lanes[3])) + tail;
+}
+
+// The best of values[0..n) under `better(candidate, current)`, for n > 0.
+template <class BETTER>
+static double TechExtreme(const double *values, idx_t n, BETTER &&better) {
+	double lanes[4] = {values[0], values[0], values[0], values[0]};
+	idx_t i = 0;
+	for (; i + 4 <= n; i += 4) {
+		for (idx_t k = 0; k < 4; k++) {
+			lanes[k] = better(values[i + k], lanes[k]) ? values[i + k] : lanes[k];
+		}
+	}
+	for (; i < n; i++) {
+		lanes[0] = better(values[i], lanes[0]) ? values[i] : lanes[0];
+	}
+	for (idx_t k = 1; k < 4; k++) {
+		lanes[0] = better(lanes[k], lanes[0]) ? lanes[k] : lanes[0];
+	}
+	return lanes[0];
+}
+
+// A fixed-capacity FIFO of the last `capacity` values, stored at `offset` in the state's heap block. Offsets (not
+// pointers) keep kernels trivially copyable. Each value is stored twice, `capacity` slots apart, so the window is
+// always one contiguous array.
 struct TechRing {
 	idx_t offset;
 	idx_t capacity;
@@ -86,7 +124,7 @@ struct TechRing {
 		capacity = capacity_p;
 		head = 0;
 		size = 0;
-		cursor += capacity_p;
+		cursor += 2 * capacity_p;
 	}
 
 	void Clear() {
@@ -98,66 +136,68 @@ struct TechRing {
 		return size == capacity;
 	}
 
-	idx_t Slot(idx_t i) const {
-		auto slot = head + i;
-		return offset + (slot >= capacity ? slot - capacity : slot);
+	//! The retained values, oldest first.
+	const double *Values(const double *buffer) const {
+		return buffer + offset + head;
 	}
 
 	// Appends a value; when full, evicts and returns the oldest value.
 	double Push(double *buffer, double value) {
+		auto slots = buffer + offset;
 		if (size < capacity) {
-			buffer[Slot(size)] = value;
+			slots[size] = slots[size + capacity] = value;
 			size++;
 			return 0.0;
 		}
-		auto evicted = buffer[offset + head];
-		buffer[offset + head] = value;
+		auto evicted = slots[head];
+		slots[head] = slots[head + capacity] = value;
 		head = head + 1 == capacity ? 0 : head + 1;
 		return evicted;
 	}
 
 	// i = 0 is the oldest retained value.
 	double At(const double *buffer, idx_t i) const {
-		return buffer[Slot(i)];
+		return Values(buffer)[i];
 	}
 
 	double Newest(const double *buffer) const {
 		return At(buffer, size - 1);
 	}
 
-	double Sum(const double *buffer) const {
-		double sum = 0.0;
-		for (idx_t i = 0; i < size; i++) {
-			sum += At(buffer, i);
+	//! The newest position of a value that the window contains.
+	idx_t LastIndexOf(const double *buffer, double value) const {
+		auto values = Values(buffer);
+		auto end = size;
+		// Skip blocks of four without a branch per element.
+		while (end >= 4 && !((values[end - 1] == value) | (values[end - 2] == value) | (values[end - 3] == value) |
+		                     (values[end - 4] == value))) {
+			end -= 4;
 		}
-		return sum;
+		while (end > 1 && values[end - 1] != value) {
+			end--;
+		}
+		return end - 1;
+	}
+
+	double Sum(const double *buffer) const {
+		auto values = Values(buffer);
+		return TechSum(size, [&](idx_t i) { return values[i]; });
 	}
 
 	// Mean summed as offsets from the oldest value: exact for a constant window,
 	// so its deviations are zero instead of rounding noise.
 	double CenteredMean(const double *buffer) const {
-		auto origin = At(buffer, 0);
-		double sum = 0.0;
-		for (idx_t i = 1; i < size; i++) {
-			sum += At(buffer, i) - origin;
-		}
-		return origin + sum / static_cast<double>(size);
+		auto values = Values(buffer);
+		auto origin = values[0];
+		return origin + TechSum(size, [&](idx_t i) { return values[i] - origin; }) / static_cast<double>(size);
 	}
 
 	double Max(const double *buffer) const {
-		auto result = At(buffer, 0);
-		for (idx_t i = 1; i < size; i++) {
-			result = std::max(result, At(buffer, i));
-		}
-		return result;
+		return TechExtreme(Values(buffer), size, [](double candidate, double current) { return candidate > current; });
 	}
 
 	double Min(const double *buffer) const {
-		auto result = At(buffer, 0);
-		for (idx_t i = 1; i < size; i++) {
-			result = std::min(result, At(buffer, i));
-		}
-		return result;
+		return TechExtreme(Values(buffer), size, [](double candidate, double current) { return candidate < current; });
 	}
 };
 
@@ -213,11 +253,8 @@ struct TechWmaStage {
 	}
 
 	double Mean(const double *buffer) const {
-		double weighted = 0.0;
-		for (idx_t i = 0; i < ring.size; i++) {
-			weighted += static_cast<double>(i + 1) * ring.At(buffer, i);
-		}
-		return weighted / denominator;
+		auto values = ring.Values(buffer);
+		return TechSum(ring.size, [&](idx_t i) { return static_cast<double>(i + 1) * values[i]; }) / denominator;
 	}
 };
 
@@ -804,12 +841,11 @@ struct TechRegressionOp {
 				return false;
 			}
 			auto n = static_cast<double>(ring.size);
-			auto mean = ring.Sum(buffer) / n;
+			auto values = ring.Values(buffer);
+			auto mean = ring.CenteredMean(buffer);
 			auto x_mean = (n - 1.0) / 2.0;
-			double sxy = 0.0;
-			for (idx_t i = 0; i < ring.size; i++) {
-				sxy += (static_cast<double>(i) - x_mean) * (ring.At(buffer, i) - mean);
-			}
+			auto sxy = TechSum(
+			    ring.size, [&](idx_t i) { return (static_cast<double>(i) - x_mean) * (values[i] - mean); });
 			auto slope = sxy / (n * (n * n - 1.0) / 12.0);
 			auto intercept = mean - slope * x_mean;
 			switch (KIND) {
@@ -1334,10 +1370,8 @@ struct TechCciOp {
 			}
 			auto n = static_cast<double>(typical.size);
 			auto mean = typical.CenteredMean(buffer);
-			double deviation = 0.0;
-			for (idx_t i = 0; i < typical.size; i++) {
-				deviation += std::abs(typical.At(buffer, i) - mean);
-			}
+			auto values = typical.Values(buffer);
+			auto deviation = TechSum(typical.size, [&](idx_t i) { return std::abs(values[i] - mean); });
 			auto distance = typical.Newest(buffer) - mean;
 			out[0] = (distance != 0.0 && deviation != 0.0) ? distance / (constant * (deviation / n)) : 0.0;
 			return true;
@@ -1349,13 +1383,9 @@ struct TechCciOp {
 static void TechRingMoments(const TechRing &ring, const double *buffer, double ddof, double &mean, double &variance) {
 	auto n = static_cast<double>(ring.size);
 	mean = ring.CenteredMean(buffer);
-	double squares = 0.0;
-	double residual = 0.0;
-	for (idx_t i = 0; i < ring.size; i++) {
-		auto d = ring.At(buffer, i) - mean;
-		squares += d * d;
-		residual += d;
-	}
+	auto values = ring.Values(buffer);
+	auto squares = TechSum(ring.size, [&](idx_t i) { return (values[i] - mean) * (values[i] - mean); });
+	auto residual = TechSum(ring.size, [&](idx_t i) { return values[i] - mean; });
 	variance = std::max(0.0, (squares - residual * residual / n) / (n - ddof));
 }
 
@@ -1624,22 +1654,9 @@ struct TechAroonOp {
 			if (!range.Full()) {
 				return false;
 			}
-			idx_t highest_index = 0;
-			idx_t lowest_index = 0;
-			auto highest = range.high.At(buffer, 0);
-			auto lowest = range.low.At(buffer, 0);
-			for (idx_t i = 1; i < range.high.size; i++) {
-				auto h = range.high.At(buffer, i);
-				auto l = range.low.At(buffer, i);
-				if (h >= highest) {
-					highest = h;
-					highest_index = i;
-				}
-				if (l <= lowest) {
-					lowest = l;
-					lowest_index = i;
-				}
-			}
+			// The most recent bar wins a tie.
+			auto highest_index = range.high.LastIndexOf(buffer, range.high.Max(buffer));
+			auto lowest_index = range.low.LastIndexOf(buffer, range.low.Min(buffer));
 			auto period = static_cast<double>(range.high.size - 1);
 			auto newest = static_cast<double>(range.high.size - 1);
 			auto factor = 100.0 / period;

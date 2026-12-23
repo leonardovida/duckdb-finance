@@ -117,6 +117,9 @@ struct OutlierCountWithThresholdOperation : public OutlierCountOperation {
 // Row-level adapter used by the window evaluator and the (x, method, threshold)
 // overload. The method is parsed once per distinct string.
 struct OutlierCountRowOperation : public OutlierCountOperation {
+	static bool IsOrderKey(idx_t) {
+		return false;
+	}
 	static constexpr bool VALUE_REPLAY = false;
 	static constexpr idx_t REQUIRED_ARGS = 1;
 	static bool NullableArgument(idx_t) {
