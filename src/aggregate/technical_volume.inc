@@ -434,8 +434,8 @@ struct TechUltoscOp {
 	static constexpr idx_t PARAM_COUNT = 3;
 	TECH_NO_FIELDS
 	static const TechParamSpec *Params() {
-		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("short", 7), TECH_PERIOD_PARAM("medium", 14),
-		                                      TECH_PERIOD_PARAM("long", 28)};
+		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("short_period", 7), TECH_PERIOD_PARAM("medium_period", 14),
+		                                      TECH_PERIOD_PARAM("long_period", 28)};
 		return specs;
 	}
 	static void Validate(const char *, const double *) {
@@ -554,7 +554,7 @@ struct TechAdoscOp {
 	static constexpr idx_t PARAM_COUNT = 2;
 	TECH_NO_FIELDS
 	static const TechParamSpec *Params() {
-		static const TechParamSpec specs[] = {TECH_PERIOD2_PARAM("fast", 3), TECH_PERIOD2_PARAM("slow", 10)};
+		static const TechParamSpec specs[] = {TECH_PERIOD2_PARAM("fast_period", 3), TECH_PERIOD2_PARAM("slow_period", 10)};
 		return specs;
 	}
 	static void Validate(const char *, const double *) {

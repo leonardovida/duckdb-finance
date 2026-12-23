@@ -66,7 +66,8 @@ struct RiskMomentsOperation : public FinOperationDefaults {
 				throw InvalidInputException("%s: ddof must be non-negative and finite", Name());
 			}
 		} else if (valid && (!std::isfinite(value) || value <= -1.0)) {
-			throw InvalidInputException("%s: annual rate must be finite and greater than -1", Name());
+			throw InvalidInputException("%s: %s must be a finite annual rate greater than -1", Name(),
+			                            KIND == RiskMomentsKind::SHARPE ? "risk_free" : "mar");
 		}
 	}
 

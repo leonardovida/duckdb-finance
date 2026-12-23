@@ -366,7 +366,7 @@ struct WeightedMomentsOperation {
 	template <class STATE>
 	static void UpdateParameters(STATE &state, double ddof) {
 		if (state.parameters_set && state.ddof != ddof) {
-			throw InvalidInputException("Weighted variance ddof must be constant within a group");
+			throw InvalidInputException("fin_weighted_var and fin_weighted_stddev: ddof must be constant within a group");
 		}
 		state.ddof = ddof;
 		state.parameters_set = true;
@@ -375,7 +375,7 @@ struct WeightedMomentsOperation {
 	template <class STATE>
 	static void UpdateValue(STATE &state, double value, double weight, double ddof) {
 		if (!std::isfinite(ddof) || ddof < 0.0) {
-			throw InvalidInputException("fin_weighted_var: ddof must be non-negative and finite");
+			throw InvalidInputException("fin_weighted_var and fin_weighted_stddev: ddof must be non-negative and finite");
 		}
 		UpdateParameters(state, ddof);
 		if (!std::isfinite(value) || !std::isfinite(weight) || weight < 0.0) {

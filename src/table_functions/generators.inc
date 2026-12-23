@@ -402,6 +402,12 @@ static unique_ptr<FunctionData> EfficientFrontierBind(ClientContext &, TableFunc
 	if (max_return < min_return) {
 		max_return = min_return;
 	}
+	// With one attainable return the frontier is the minimum-variance portfolio alone: the return target would
+	// repeat the budget constraint and make every other point singular.
+	auto lowest_return = allow_short ? *std::min_element(mu.begin(), mu.end()) : min_return;
+	if (max_return - lowest_return <= 1e-12 * std::max(std::fabs(max_return), std::fabs(lowest_return))) {
+		max_return = min_return;
+	}
 	return make_uniq<FrontierBindData>(std::move(mu), std::move(cov), allow_short, points, min_return, max_return);
 }
 
@@ -424,7 +430,7 @@ static void EfficientFrontierFunction(ClientContext &, TableFunctionInput &data_
 		auto target = bind_data.min_return + t * (bind_data.max_return - bind_data.min_return);
 		vector<double> weights;
 		bool solved;
-		if (t == 0.0) {
+		if (t == 0.0 || bind_data.max_return == bind_data.min_return) {
 			solved = FrontierWeights(bind_data.mu, bind_data.cov, bind_data.allow_short, 0.0, false, weights);
 		} else if (!bind_data.allow_short && t == 1.0) {
 			// Only assets with the maximum expected return can reach it.

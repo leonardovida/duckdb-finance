@@ -133,6 +133,17 @@ struct TechRing {
 		return sum;
 	}
 
+	// Mean summed as offsets from the oldest value: exact for a constant window,
+	// so its deviations are zero instead of rounding noise.
+	double CenteredMean(const double *buffer) const {
+		auto origin = At(buffer, 0);
+		double sum = 0.0;
+		for (idx_t i = 1; i < size; i++) {
+			sum += At(buffer, i) - origin;
+		}
+		return origin + sum / static_cast<double>(size);
+	}
+
 	double Max(const double *buffer) const {
 		auto result = At(buffer, 0);
 		for (idx_t i = 1; i < size; i++) {
@@ -633,8 +644,8 @@ struct TechKamaOp {
 	static constexpr idx_t PARAM_COUNT = 3;
 	TECH_NO_FIELDS
 	static const TechParamSpec *Params() {
-		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("period", 10), TECH_PERIOD_PARAM("fast", 2),
-		                                      TECH_PERIOD_PARAM("slow", 30)};
+		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("period", 10), TECH_PERIOD_PARAM("fast_period", 2),
+		                                      TECH_PERIOD_PARAM("slow_period", 30)};
 		return specs;
 	}
 	static void Validate(const char *, const double *) {
@@ -963,8 +974,8 @@ struct TechMacdOp {
 		return fields;
 	}
 	static const TechParamSpec *Params() {
-		static const TechParamSpec specs[] = {TECH_PERIOD2_PARAM("fast", 12), TECH_PERIOD2_PARAM("slow", 26),
-		                                      TECH_PERIOD_PARAM("signal", 9)};
+		static const TechParamSpec specs[] = {TECH_PERIOD2_PARAM("fast_period", 12), TECH_PERIOD2_PARAM("slow_period", 26),
+		                                      TECH_PERIOD_PARAM("signal_period", 9)};
 		return specs;
 	}
 	static void Validate(const char *, const double *) {
@@ -1011,7 +1022,7 @@ struct TechPriceOscillatorOp {
 	static constexpr idx_t PARAM_COUNT = 3;
 	TECH_NO_FIELDS
 	static const TechParamSpec *Params() {
-		static const TechParamSpec specs[] = {TECH_PERIOD2_PARAM("fast", 12), TECH_PERIOD2_PARAM("slow", 26),
+		static const TechParamSpec specs[] = {TECH_PERIOD2_PARAM("fast_period", 12), TECH_PERIOD2_PARAM("slow_period", 26),
 		                                      {"ma_type", TECH_MA_SMA, TechParamKind::MA_TYPE, 0.0, 1.0, false}};
 		return specs;
 	}
@@ -1138,8 +1149,8 @@ struct TechStochOp {
 		return fields;
 	}
 	static const TechParamSpec *Params() {
-		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("k", 14), TECH_PERIOD_PARAM("d", 3),
-		                                      TECH_PERIOD_PARAM("smooth", 3)};
+		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("k_period", 14), TECH_PERIOD_PARAM("d_period", 3),
+		                                      TECH_PERIOD_PARAM("smooth_period", 3)};
 		return specs;
 	}
 	static void Validate(const char *, const double *) {
@@ -1197,8 +1208,8 @@ struct TechStochRsiOp {
 		return fields;
 	}
 	static const TechParamSpec *Params() {
-		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("period", 14), TECH_PERIOD_PARAM("k", 3),
-		                                      TECH_PERIOD_PARAM("d", 3)};
+		static const TechParamSpec specs[] = {TECH_PERIOD_PARAM("period", 14), TECH_PERIOD_PARAM("k_period", 3),
+		                                      TECH_PERIOD_PARAM("d_period", 3)};
 		return specs;
 	}
 	static void Validate(const char *, const double *) {
@@ -1322,7 +1333,7 @@ struct TechCciOp {
 				return false;
 			}
 			auto n = static_cast<double>(typical.size);
-			auto mean = typical.Sum(buffer) / n;
+			auto mean = typical.CenteredMean(buffer);
 			double deviation = 0.0;
 			for (idx_t i = 0; i < typical.size; i++) {
 				deviation += std::abs(typical.At(buffer, i) - mean);
@@ -1337,7 +1348,7 @@ struct TechCciOp {
 // Rolling mean and variance over a ring (two-pass for accuracy).
 static void TechRingMoments(const TechRing &ring, const double *buffer, double ddof, double &mean, double &variance) {
 	auto n = static_cast<double>(ring.size);
-	mean = ring.Sum(buffer) / n;
+	mean = ring.CenteredMean(buffer);
 	double squares = 0.0;
 	double residual = 0.0;
 	for (idx_t i = 0; i < ring.size; i++) {

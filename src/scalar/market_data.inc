@@ -193,7 +193,8 @@ static void TradeSignFunction(DataChunk &args, ExpressionState &, Vector &result
 		bool decided = false;
 		if (rule == TradeSignRule::LEE_READY) {
 			auto mid = (in[1] + in[2]) / 2.0;
-			if (price != mid) {
+			// Decimal prices are rounded in binary: 10.02 is not exactly (10.01 + 10.03) / 2.
+			if (std::fabs(price - mid) > 1e-12 * std::max(std::fabs(in[1]), std::fabs(in[2]))) {
 				sign = price > mid ? 1.0 : -1.0;
 				decided = true;
 			}

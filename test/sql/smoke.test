@@ -42,13 +42,13 @@ statement error
 SELECT fin_weighted_var(x, w, ddof)
 FROM (VALUES (999.0, 0.0, 0.0), (1.0, 1.0, 1.0)) AS t(x, w, ddof)
 ----
-Weighted variance ddof must be constant within a group
+fin_weighted_var and fin_weighted_stddev: ddof must be constant within a group
 
 statement error
 SELECT fin_weighted_var(x, w, ddof)
 FROM (VALUES (1.0, 1.0, 0.0), (999.0, 0.0, 1.0)) AS t(x, w, ddof)
 ----
-Weighted variance ddof must be constant within a group
+fin_weighted_var and fin_weighted_stddev: ddof must be constant within a group
 
 statement error
 SELECT fin_outlier_count('NaN'::DOUBLE, 0.0)
@@ -773,12 +773,12 @@ fin_garch_fit: only p = 1 is supported
 statement error
 SELECT fin_upside_deviation(r, -2.0) FROM (VALUES (0.01), (-0.02)) AS t(r)
 ----
-fin_upside_deviation: annual rate must be finite and greater than -1
+fin_upside_deviation: threshold must be a finite annual rate greater than -1
 
 statement error
 SELECT fin_hit_ratio(r, 'inf'::DOUBLE) FROM (VALUES (0.01), (-0.02)) AS t(r)
 ----
-fin_hit_ratio: annual rate must be finite and greater than -1
+fin_hit_ratio: threshold must be a finite annual rate greater than -1
 
 statement error
 SELECT fin_semivariance(r, 0.0, 0) FROM (VALUES (0.01), (-0.02)) AS t(r)
@@ -808,7 +808,7 @@ fin_alpha: annualization must be positive and finite
 statement error
 SELECT fin_omega_ratio(r, -1.0) FROM (VALUES (0.01), (-0.02)) AS t(r)
 ----
-fin_omega_ratio: annual rate must be finite and greater than -1
+fin_omega_ratio: required_return must be a finite annual rate greater than -1
 
 statement error
 SELECT fin_excess_return(0.01, 0.05, 0)
@@ -818,7 +818,7 @@ fin_excess_return: annualization must be positive and finite
 statement error
 SELECT fin_excess_return(0.01, -1.5)
 ----
-fin_excess_return: annual rate must be finite and greater than -1
+fin_excess_return: rf must be a finite annual rate greater than -1
 
 # Errors name the function the caller used.
 statement error
@@ -877,3 +877,24 @@ statement error
 SELECT * FROM fin_normalize_ohlcv('(SELECT TIMESTAMP ''2026-01-01'' AS ts, 1 AS o)', 'ts', 'open', 'high', 'low', 'close', 'volume')
 ----
 does not have a column named "open"
+
+# Errors name the documented parameter and the function that was called.
+statement error
+SELECT fin_macd(x::DOUBLE, 0, 26, 9 ORDER BY x) FROM range(40) t(x)
+----
+fin_macd: fast_period must
+
+statement error
+SELECT fin_calmar(r, ts, annualization := 0) FROM (VALUES (0.01, 1), (-0.02, 2)) t(r, ts)
+----
+fin_calmar: annualization must be positive and finite
+
+statement error
+SELECT fin_factor_alpha(r, r, risk_free := -1) FROM (VALUES (0.01), (-0.02)) t(r)
+----
+fin_factor_alpha: risk_free must be a finite annual rate greater than -1
+
+statement error
+SELECT fin_sharpe(r, risk_free := -1) FROM (VALUES (0.01), (-0.02)) t(r)
+----
+fin_sharpe: risk_free must be a finite annual rate greater than -1

@@ -185,8 +185,8 @@ static string GridSubquery(TableFunctionBindInput &input, GridKind kind) {
 		value_expr = "__finance_value - " + previous_value;
 		break;
 	case GridKind::RATE:
-		value_expr = "(__finance_value - " + previous_value + ") / nullif(epoch(__finance_ts) - epoch(" +
-		             previous_ts + "), 0)";
+		value_expr = "(__finance_value - " + previous_value + ") / nullif((epoch_us(__finance_ts) - epoch_us(" +
+		             previous_ts + ")) / 1e6::DOUBLE, 0)";
 		break;
 	case GridKind::CHANGES:
 		value_expr = "CASE WHEN __finance_value IS NULL OR " + previous_value + " IS NULL THEN NULL WHEN " +
@@ -251,8 +251,8 @@ static unique_ptr<TableRef> PredictLinearGridBindReplace(ClientContext &context,
 	auto query = StringUtil::Format(
 	    "WITH %s, __finance_fit AS ("
 	    "  SELECT %sg.__finance_ts, "
-	    "    regr_slope(o.__finance_value, epoch(o.__finance_ts) - epoch(g.__finance_ts)) AS __finance_slope, "
-	    "    regr_intercept(o.__finance_value, epoch(o.__finance_ts) - epoch(g.__finance_ts)) AS __finance_intercept "
+	    "    regr_slope(o.__finance_value, (epoch_us(o.__finance_ts) - epoch_us(g.__finance_ts)) / 1e6::DOUBLE) AS __finance_slope, "
+	    "    regr_intercept(o.__finance_value, (epoch_us(o.__finance_ts) - epoch_us(g.__finance_ts)) / 1e6::DOUBLE) AS __finance_intercept "
 	    "  FROM __finance_grid g LEFT JOIN __finance_obs o ON %so.__finance_ts <= g.__finance_ts "
 	    "    AND o.__finance_ts > g.__finance_ts - %s "
 	    "  GROUP BY ALL"
