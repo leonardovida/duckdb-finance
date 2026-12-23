@@ -5359,3 +5359,15 @@ SELECT
   assert_eq('two-sample ttest overflow is NULL', fin_ttest_2samp(i + 1.7e308, i), NULL),
   assert_eq('ztest overflow is NULL', fin_ztest_mean(i, 0.0, 1e-320), NULL)
 FROM (VALUES (1, 1.0, -1e308), (2, 1.0, 0.0), (3, 1.0, 1e308)) t(i, r, x);
+
+SELECT
+  assert_eq('total loss nav needs a finite start', fin_nav(r, 'nan'::DOUBLE), NULL),
+  assert_eq('total loss nav needs a start', fin_nav(r, NULL), NULL),
+  assert_eq('total loss nav is zero', fin_nav(r, 100.0), 0.0)
+FROM (VALUES (-1.0), (0.1)) t(r);
+
+SELECT
+  assert_near('tail ratio custom quantiles', fin_tail_ratio(r, 0.9, 0.1), quantile_cont(r, 0.9) / abs(quantile_cont(r, 0.1)), 1e-12),
+  assert_near('tail ratio extreme quantiles', fin_tail_ratio(r, 1, 0), max(r) / abs(min(r)), 1e-12),
+  assert_eq('expected shortfall equals cvar', fin_expected_shortfall(r, 0.9, 'Parametric'), fin_cvar(r, 0.9, 'Parametric'))
+FROM (SELECT unnest([0.01, -0.02, 0.03, -0.01])::DOUBLE AS r);
