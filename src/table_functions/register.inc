@@ -14,9 +14,9 @@ void RegisterFinanceTableFunctions(ExtensionLoader &loader) {
 		return vector<LogicalType>(count, varchar);
 	};
 	auto register_table = [&](const string &name, vector<LogicalType> arguments, table_function_t function,
-	                          table_function_bind_t bind) {
+	                          table_function_bind_t bind, table_function_init_global_t init = RowsInit) {
 		FinanceRegisterFunction(loader,
-		                        TableFunction(FinanceFunctionName(name), std::move(arguments), function, bind, RowsInit));
+		                        TableFunction(FinanceFunctionName(name), std::move(arguments), function, bind, init));
 	};
 
 	register_table("fin_help", {varchar}, HelpFunction, HelpBind);
@@ -47,7 +47,7 @@ void RegisterFinanceTableFunctions(ExtensionLoader &loader) {
 	                    PortfolioOptimizeTableBindReplace);
 	register_table("fin_hrp_weights", {matrix, varchars, varchar}, HRPWeightsFunction, HRPWeightsBind);
 	register_table("fin_efficient_frontier", {numbers, matrix, bigint, boolean}, EfficientFrontierFunction,
-	               EfficientFrontierBind);
+	               EfficientFrontierBind, FrontierInit);
 	RegisterBindReplace(loader, "fin_portfolio_return_table", varchar_columns(5), PortfolioReturnTableBindReplace);
 	RegisterBindReplace(loader, "fin_portfolio_variance_table", varchar_columns(7), PortfolioVarianceTableBindReplace);
 	RegisterBindReplace(loader, "fin_rebalance_trades", {varchar, varchar, varchar, number},

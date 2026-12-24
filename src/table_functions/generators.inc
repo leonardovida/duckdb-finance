@@ -340,6 +340,18 @@ static void HRPWeightsFunction(ClientContext &, TableFunctionInput &data_p, Data
 	SetOutputCardinality(output, count);
 }
 
+// Minimum-variance fully invested weights, optionally at a target return (NaN for none). `start` holds the
+// weights of a nearby frontier point with a lower return, which leaves the solver few assets to swap.
+static vector<double> FrontierWeights(const vector<double> &mu, const FinanceMatrix &cov, bool allow_short,
+                                      double target, vector<double> start = {}) {
+	PortfolioQPConfig config;
+	config.objective = std::isnan(target) ? "min_variance" : "target_return";
+	config.long_only = !allow_short;
+	config.target_return = target;
+	config.start = std::move(start);
+	return PortfolioOptimizeSolve(mu, cov, config, "fin_efficient_frontier");
+}
+
 // The frontier is generated lazily: each output chunk solves only its own points.
 static constexpr int64_t FINANCE_MAX_FRONTIER_POINTS = 100000;
 
@@ -388,15 +400,10 @@ static unique_ptr<FunctionData> EfficientFrontierBind(ClientContext &, TableFunc
 		                            static_cast<long long>(FINANCE_MAX_FRONTIER_POINTS));
 	}
 	auto allow_short = input.inputs.size() >= 4 && input.inputs[3].GetValue<bool>();
-	if (!IsPositiveDefinite(cov)) {
-		throw InvalidInputException("%s: covariance matrix must be positive definite", function_name);
-	}
 	// The efficient branch runs from the global minimum-variance portfolio to the
 	// highest expected return (the best single asset when long-only).
-	vector<double> gmv;
-	if (!FrontierWeights(mu, cov, allow_short, 0.0, false, gmv)) {
-		throw InvalidInputException("%s: could not solve the minimum-variance portfolio", function_name);
-	}
+	const auto no_target = std::numeric_limits<double>::quiet_NaN();
+	auto gmv = FrontierWeights(mu, cov, allow_short, no_target);
 	auto min_return = DotValues(gmv, mu);
 	auto max_return = *std::max_element(mu.begin(), mu.end());
 	if (max_return < min_return) {
@@ -411,9 +418,18 @@ static unique_ptr<FunctionData> EfficientFrontierBind(ClientContext &, TableFunc
 	return make_uniq<FrontierBindData>(std::move(mu), std::move(cov), allow_short, points, min_return, max_return);
 }
 
+struct FrontierGlobalState : public RowsGlobalState {
+	// Weights of the previous frontier point.
+	vector<double> weights;
+};
+
+static unique_ptr<GlobalTableFunctionState> FrontierInit(ClientContext &, TableFunctionInitInput &) {
+	return make_uniq<FrontierGlobalState>();
+}
+
 static void EfficientFrontierFunction(ClientContext &, TableFunctionInput &data_p, DataChunk &output) {
 	auto &bind_data = data_p.bind_data->Cast<FrontierBindData>();
-	auto &state = data_p.global_state->Cast<RowsGlobalState>();
+	auto &state = data_p.global_state->Cast<FrontierGlobalState>();
 	auto point_idx = FlatVector::GetDataMutable<int64_t>(output.data[0]);
 	auto expected_return = FlatVector::GetDataMutable<double>(output.data[1]);
 	auto volatility = FlatVector::GetDataMutable<double>(output.data[2]);
@@ -424,14 +440,14 @@ static void EfficientFrontierFunction(ClientContext &, TableFunctionInput &data_
 	auto list_entries = FlatVector::GetDataMutable<list_entry_t>(weights_vector);
 	ListVector::Reserve(weights_vector, MinValue<idx_t>(points - MinValue(points, state.offset), STANDARD_VECTOR_SIZE) * n);
 	idx_t list_offset = 0;
+	const auto no_target = std::numeric_limits<double>::quiet_NaN();
 	while (state.offset < points && count < STANDARD_VECTOR_SIZE) {
 		auto i = state.offset++;
 		auto t = points == 1 ? 0.0 : static_cast<double>(i) / static_cast<double>(points - 1);
 		auto target = bind_data.min_return + t * (bind_data.max_return - bind_data.min_return);
 		vector<double> weights;
-		bool solved;
 		if (t == 0.0 || bind_data.max_return == bind_data.min_return) {
-			solved = FrontierWeights(bind_data.mu, bind_data.cov, bind_data.allow_short, 0.0, false, weights);
+			weights = FrontierWeights(bind_data.mu, bind_data.cov, bind_data.allow_short, no_target);
 		} else if (!bind_data.allow_short && t == 1.0) {
 			// Only assets with the maximum expected return can reach it.
 			vector<idx_t> index;
@@ -446,32 +462,26 @@ static void EfficientFrontierFunction(ClientContext &, TableFunctionInput &data_
 					cov_top[r][c] = bind_data.cov[index[r]][index[c]];
 				}
 			}
-			vector<double> top_weights;
-			solved = FrontierWeights(vector<double>(index.size(), bind_data.max_return), cov_top, false, 0.0, false,
-			                         top_weights);
+			auto top_weights =
+			    FrontierWeights(vector<double>(index.size(), bind_data.max_return), cov_top, false, no_target);
 			weights.assign(n, 0.0);
-			for (idx_t r = 0; solved && r < index.size(); r++) {
+			for (idx_t r = 0; r < index.size(); r++) {
 				weights[index[r]] = top_weights[r];
 			}
 		} else {
-			solved = FrontierWeights(bind_data.mu, bind_data.cov, bind_data.allow_short, target, true, weights);
+			weights = FrontierWeights(bind_data.mu, bind_data.cov, bind_data.allow_short, target, state.weights);
 		}
 		point_idx[count] = NumericCast<int64_t>(i);
 		list_entries[count].offset = list_offset;
-		list_entries[count].length = solved ? n : 0;
-		if (!solved) {
-			FlatVector::SetNull(output.data[1], count, true);
-			FlatVector::SetNull(output.data[2], count, true);
-			FlatVector::SetNull(weights_vector, count, true);
-		} else {
-			expected_return[count] = DotValues(weights, bind_data.mu);
-			volatility[count] = std::sqrt(std::max(0.0, PortfolioVarianceValue(weights, bind_data.cov)));
-			auto child = FlatVector::GetDataMutable<double>(ListVector::GetChildMutable(weights_vector));
-			for (idx_t k = 0; k < n; k++) {
-				child[list_offset + k] = weights[k];
-			}
-			list_offset += n;
+		list_entries[count].length = n;
+		expected_return[count] = DotValues(weights, bind_data.mu);
+		volatility[count] = std::sqrt(std::max(0.0, PortfolioVarianceValue(weights, bind_data.cov)));
+		auto child = FlatVector::GetDataMutable<double>(ListVector::GetChildMutable(weights_vector));
+		for (idx_t k = 0; k < n; k++) {
+			child[list_offset + k] = weights[k];
 		}
+		list_offset += n;
+		state.weights = std::move(weights);
 		count++;
 	}
 	ListVector::SetListSize(weights_vector, list_offset);

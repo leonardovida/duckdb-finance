@@ -714,12 +714,14 @@ struct TechVpinOp {
 			auto remaining = volume;
 			while (remaining > 0.0) {
 				auto room = bucket_volume - filled;
-				if (remaining < room) {
+				// Volumes that add up to the bucket only up to rounding (10 x 0.1) complete it, as in the bar
+				// functions.
+				if (remaining < room - bucket_volume * 1e-12) {
 					filled += remaining;
 					imbalance += share * remaining;
 					return;
 				}
-				imbalance += share * room;
+				imbalance += share * std::min(room, remaining);
 				imbalances.Push(buffer, std::abs(imbalance));
 				filled = imbalance = 0.0;
 				remaining -= room;

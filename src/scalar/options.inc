@@ -496,10 +496,6 @@ static void BachelierImpliedVolFunction(DataChunk &args, ExpressionState &, Vect
 	});
 }
 
-static double BarrierSafeProduct(double power, double probability) {
-	return probability == 0.0 ? 0.0 : power * probability;
-}
-
 //! Reiner-Rubinstein continuously monitored European single-barrier option.
 static double BarrierPrice(bool call, BarrierKind barrier_kind, double spot, double strike, double barrier,
                            double rebate, double ttm, double rate, double vol, double dividend_yield) {
@@ -530,8 +526,9 @@ static double BarrierPrice(bool call, BarrierKind barrier_kind, double spot, dou
 	const double df_r = std::exp(-rate * ttm);
 	const double df_q = std::exp(-dividend_yield * ttm);
 	const double hs = barrier / spot;
-	const double power_mu = std::pow(hs, 2.0 * mu);
-	const double power_mu_plus = power_mu * hs * hs;
+	const double log_hs = std::log(hs);
+	const double log_power_mu = 2.0 * mu * log_hs;
+	const double log_power_mu_plus = 2.0 * (mu + 1.0) * log_hs;
 
 	auto a = [&](double option_phi) {
 		double x1 = std::log(spot / strike) / sigma_sqrt_t + mu_sigma;
@@ -545,17 +542,15 @@ static double BarrierPrice(bool call, BarrierKind barrier_kind, double spot, dou
 	};
 	auto c = [&](double direction_eta, double option_phi) {
 		double y1 = std::log(barrier * hs / strike) / sigma_sqrt_t + mu_sigma;
-		double n1 = NormCDF(direction_eta * y1);
-		double n2 = NormCDF(direction_eta * (y1 - sigma_sqrt_t));
 		return option_phi *
-		       (spot * df_q * BarrierSafeProduct(power_mu_plus, n1) - strike * df_r * BarrierSafeProduct(power_mu, n2));
+		       (spot * df_q * ScaledNormCDF(log_power_mu_plus, direction_eta * y1) -
+		        strike * df_r * ScaledNormCDF(log_power_mu, direction_eta * (y1 - sigma_sqrt_t)));
 	};
 	auto d = [&](double direction_eta, double option_phi) {
 		double y2 = std::log(barrier / spot) / sigma_sqrt_t + mu_sigma;
-		double n1 = NormCDF(direction_eta * y2);
-		double n2 = NormCDF(direction_eta * (y2 - sigma_sqrt_t));
 		return option_phi *
-		       (spot * df_q * BarrierSafeProduct(power_mu_plus, n1) - strike * df_r * BarrierSafeProduct(power_mu, n2));
+		       (spot * df_q * ScaledNormCDF(log_power_mu_plus, direction_eta * y2) -
+		        strike * df_r * ScaledNormCDF(log_power_mu, direction_eta * (y2 - sigma_sqrt_t)));
 	};
 	auto e = [&](double direction_eta) {
 		if (rebate == 0.0) {
@@ -563,9 +558,9 @@ static double BarrierPrice(bool call, BarrierKind barrier_kind, double spot, dou
 		}
 		double x2 = std::log(spot / barrier) / sigma_sqrt_t + mu_sigma;
 		double y2 = std::log(barrier / spot) / sigma_sqrt_t + mu_sigma;
-		double n1 = NormCDF(direction_eta * (x2 - sigma_sqrt_t));
-		double n2 = NormCDF(direction_eta * (y2 - sigma_sqrt_t));
-		return rebate * df_r * (n1 - BarrierSafeProduct(power_mu, n2));
+		return rebate * df_r *
+		       (NormCDF(direction_eta * (x2 - sigma_sqrt_t)) -
+		        ScaledNormCDF(log_power_mu, direction_eta * (y2 - sigma_sqrt_t)));
 	};
 	auto f = [&](double direction_eta) {
 		if (rebate == 0.0) {
@@ -577,10 +572,8 @@ static double BarrierPrice(bool call, BarrierKind barrier_kind, double spot, dou
 		}
 		double lambda = std::sqrt(lambda_sq);
 		double z = std::log(barrier / spot) / sigma_sqrt_t + lambda * sigma_sqrt_t;
-		double n1 = NormCDF(direction_eta * z);
-		double n2 = NormCDF(direction_eta * (z - 2.0 * lambda * sigma_sqrt_t));
-		return rebate *
-		       (BarrierSafeProduct(std::pow(hs, mu + lambda), n1) + BarrierSafeProduct(std::pow(hs, mu - lambda), n2));
+		return rebate * (ScaledNormCDF((mu + lambda) * log_hs, direction_eta * z) +
+		                 ScaledNormCDF((mu - lambda) * log_hs, direction_eta * (z - 2.0 * lambda * sigma_sqrt_t)));
 	};
 
 	double price;

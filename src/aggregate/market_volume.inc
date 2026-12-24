@@ -795,7 +795,14 @@ struct FinVolumeProfileOperation {
 		if (!(position >= 0.0)) {
 			return 0;
 		}
-		return position >= static_cast<double>(bins) ? bins - 1 : static_cast<idx_t>(position);
+		auto bin = position >= static_cast<double>(bins) ? bins - 1 : static_cast<idx_t>(position);
+		// The quotient can round across an edge; the reported edges decide which bin holds the price.
+		if (bin > 0 && price < min + static_cast<double>(bin) * width) {
+			bin--;
+		} else if (bin + 1 < bins && price >= min + static_cast<double>(bin + 1) * width) {
+			bin++;
+		}
+		return bin;
 	}
 
 	// Appends the profile of `state` as list row `row` of `result`.

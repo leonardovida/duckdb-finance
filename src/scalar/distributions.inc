@@ -45,16 +45,18 @@ static void Chi2InvFunction(DataChunk &args, ExpressionState &state, Vector &res
 }
 
 static void SafeDivFunction(DataChunk &args, ExpressionState &, Vector &result) {
-	ExecuteDouble(args, result, [&](const PreparedInputs &input, idx_t row) {
+	// A NULL fallback only matters when the denominator is zero.
+	auto divide = [&](const PreparedInputs &input, idx_t row) {
 		double den = input.GetDouble(1, row);
 		if (den == 0.0) {
-			if (args.ColumnCount() == 3) {
+			if (args.ColumnCount() == 3 && !input.IsNull(2, row)) {
 				return input.GetDouble(2, row);
 			}
 			return std::numeric_limits<double>::quiet_NaN();
 		}
 		return input.GetDouble(0, row) / den;
-	});
+	};
+	ExecuteDouble(args, result, divide, 2);
 }
 
 static void BpsFunction(DataChunk &args, ExpressionState &, Vector &result) {

@@ -395,6 +395,17 @@ static double NormCDF(double x) {
 	return 0.5 * std::erfc(-x / SQRT_2);
 }
 
+//! exp(log_scale) * N(x). In the far tail N(x) underflows although a large scale brings the product back to
+//! ordinary size (reflection terms at low volatility), so that branch combines the logarithms.
+static double ScaledNormCDF(double log_scale, double x) {
+	if (x > -30.0) {
+		return std::exp(log_scale) * NormCDF(x);
+	}
+	const double inv = 1.0 / (x * x);
+	const double series = -inv * (1.0 - inv * (3.0 - inv * (15.0 - inv * 105.0)));
+	return std::exp(log_scale - 0.5 * x * x - FIN_LN_SQRT_2PI - std::log(-x) + std::log1p(series));
+}
+
 static double NormInv(double p) {
 	if (!(p > 0.0 && p < 1.0)) {
 		return FIN_NAN;
@@ -1842,15 +1853,11 @@ static double BSMProbTouch(const OptionRow &o) {
 	const double st = o.vol * std::sqrt(o.ttm);
 	const double mt = mu * o.ttm;
 	const double log_scale = 2.0 * mu * h / (o.vol * o.vol);
-	auto reflected = [&](double z) {
-		double n = NormCDF(z);
-		return n > 0.0 ? std::exp(log_scale + std::log(n)) : 0.0;
-	};
 	double p;
 	if (o.call) {
-		p = NormCDF((-h + mt) / st) + reflected((-h - mt) / st);
+		p = NormCDF((-h + mt) / st) + ScaledNormCDF(log_scale, (-h - mt) / st);
 	} else {
-		p = NormCDF((h - mt) / st) + reflected((h + mt) / st);
+		p = NormCDF((h - mt) / st) + ScaledNormCDF(log_scale, (h + mt) / st);
 	}
 	if (!IsFinite(p)) {
 		return FIN_NAN;
@@ -2413,15 +2420,17 @@ static void SetResultNull(Vector &result, idx_t row, idx_t count, bool constant)
 //! Row loop shared by scalar kernels. Rows with a NULL argument produce NULL; `assign` returns false to
 //! produce NULL (non-finite results, domain failures). There is deliberately no per-row exception handler:
 //! kernels signal domain failures through NaN, and exceptions are reserved for configuration errors.
+//! Only the first `null_columns` arguments propagate NULL; the kernel handles NULL in the others.
 template <class RESULT_TYPE, class FUNC, class ASSIGN>
-static void ExecuteValue(DataChunk &args, Vector &result, FUNC func, ASSIGN assign) {
+static void ExecuteValue(DataChunk &args, Vector &result, FUNC func, ASSIGN assign,
+                         idx_t null_columns = DConstants::INVALID_INDEX) {
 	auto constant = AllInputsConstant(args);
 	SetResultVectorType(result, constant);
 	auto output = GetResultData<RESULT_TYPE>(result, constant);
 	PreparedInputs inputs(args);
 	auto row_count = constant && args.size() > 0 ? idx_t(1) : args.size();
 	for (idx_t row = 0; row < row_count; row++) {
-		if (inputs.HasNull(row)) {
+		if (inputs.HasNull(row, null_columns)) {
 			SetResultNull(result, row, args.size(), constant);
 			continue;
 		}
@@ -2432,11 +2441,14 @@ static void ExecuteValue(DataChunk &args, Vector &result, FUNC func, ASSIGN assi
 }
 
 template <class FUNC>
-static void ExecuteDouble(DataChunk &args, Vector &result, FUNC func) {
-	ExecuteValue<double>(args, result, func, [](Vector &, double &target, double value) {
-		target = value;
-		return std::isfinite(target);
-	});
+static void ExecuteDouble(DataChunk &args, Vector &result, FUNC func, idx_t null_columns = DConstants::INVALID_INDEX) {
+	ExecuteValue<double>(
+	    args, result, func,
+	    [](Vector &, double &target, double value) {
+		    target = value;
+		    return std::isfinite(target);
+	    },
+	    null_columns);
 }
 
 //! Boolean results use 0 / 1 and any other value (conventionally -1) for NULL.

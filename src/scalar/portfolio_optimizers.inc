@@ -324,9 +324,14 @@ static bool PortfolioMaxSharpe(const vector<double> &mu, const vector<double> &r
 	if (nonnegative && sum > 0.0) {
 		return PortfolioNormalizeWeights(w);
 	}
+	// Like the covariance, the excess returns only matter up to scale; unit size keeps the KKT pivots away
+	// from the singularity tolerance for intraday-sized returns.
+	for (auto &value : excess) {
+		value /= best;
+	}
 	// min y'Sy s.t. (mu - rf)'y = 1, y >= 0; weights are y / sum(y).
 	w.assign(n, 0.0);
-	w[best_idx] = 1.0 / best;
+	w[best_idx] = 1.0;
 	if (!PortfolioNonnegativeQP(cov, vector<double>(n, 0.0), excess, n, w)) {
 		return false;
 	}
