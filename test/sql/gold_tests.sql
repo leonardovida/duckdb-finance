@@ -5571,3 +5571,12 @@ SELECT
   assert_eq('cagr after a total loss', fin_cagr(r), -1.0),
   assert_eq('running nav', list(nav), [1.5, 0.0, 0.0])
 FROM (SELECT i, r, fin_nav(r) OVER (ORDER BY i) AS nav FROM (VALUES (1, 0.5), (2, -1.0), (3, 0.25)) t(i, r) ORDER BY i);
+
+-- Aggregates that share a GROUP BY see every row of a long run of one group.
+CREATE TEMP TABLE long_group AS SELECT i, sin(i) / 50 + CASE WHEN i % 900 = 899 THEN 1 ELSE 0.0001 END AS r FROM range(5000) t(i);
+SELECT
+  assert_near('sortino next to other aggregates', g.sortino, u.sortino, 1e-12),
+  assert_eq('outlier count next to other aggregates', g.outliers, 5::BIGINT),
+  assert_near('sharpe next to other aggregates', g.sharpe, u.sharpe, 1e-12)
+FROM (SELECT fin_sortino(r) AS sortino, fin_outlier_count(r) AS outliers, fin_sharpe(r) AS sharpe, count(r) FROM long_group GROUP BY i < 0) g,
+     (SELECT (SELECT fin_sortino(r) FROM long_group) AS sortino, (SELECT fin_sharpe(r) FROM long_group) AS sharpe) u;
