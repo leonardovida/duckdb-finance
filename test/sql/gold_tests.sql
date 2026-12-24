@@ -5371,3 +5371,57 @@ SELECT
   assert_near('tail ratio extreme quantiles', fin_tail_ratio(r, 1, 0), max(r) / abs(min(r)), 1e-12),
   assert_eq('expected shortfall equals cvar', fin_expected_shortfall(r, 0.9, 'Parametric'), fin_cvar(r, 0.9, 'Parametric'))
 FROM (SELECT unnest([0.01, -0.02, 0.03, -0.01])::DOUBLE AS r);
+
+-- Every frontier point solves for intraday-sized returns and covariances, and the weights do not depend on units.
+WITH frontier AS (
+  SELECT 1.0 AS unit, * FROM fin_efficient_frontier([8.9, -9.2, 12.5, -5.7, -9.4],
+    [[1.2, 0.3, -0.2, 0.1, 0.4], [0.3, 0.9, 0.1, -0.3, 0.2], [-0.2, 0.1, 1.5, 0.2, 0.1], [0.1, -0.3, 0.2, 0.7, 0.0], [0.4, 0.2, 0.1, 0.0, 1.1]], 7)
+  UNION ALL
+  SELECT 1e-5, * FROM fin_efficient_frontier([8.9e-5, -9.2e-5, 12.5e-5, -5.7e-5, -9.4e-5],
+    [[1.2e-6, 0.3e-6, -0.2e-6, 0.1e-6, 0.4e-6], [0.3e-6, 0.9e-6, 0.1e-6, -0.3e-6, 0.2e-6], [-0.2e-6, 0.1e-6, 1.5e-6, 0.2e-6, 0.1e-6], [0.1e-6, -0.3e-6, 0.2e-6, 0.7e-6, 0.0], [0.4e-6, 0.2e-6, 0.1e-6, 0.0, 1.1e-6]], 7)
+)
+SELECT
+  assert_eq('frontier has no missing points', count(weights), 14),
+  assert_near('frontier weights are fully invested', max(abs(list_sum(weights) - 1)), 0.0, 1e-12),
+  assert_true('frontier weights are long only', min(list_min(weights)) >= 0),
+  assert_near('frontier weights do not depend on units',
+    (SELECT max(abs(a.w - b.w)) FROM (SELECT point_idx, unnest(weights) AS w, generate_subscripts(weights, 1) AS i FROM frontier WHERE unit = 1) a
+      JOIN (SELECT point_idx, unnest(weights) AS w, generate_subscripts(weights, 1) AS i FROM frontier WHERE unit <> 1) b USING (point_idx, i)), 0.0, 1e-9)
+FROM frontier;
+
+SELECT assert_near('max sharpe tiny excess returns', fin_max_sharpe_weights([-9.5e-8, 1.1e-8, -7.3e-7],
+  [[1.35e-9, 9.4e-10, 6.5e-11], [9.4e-10, 3.16e-9, -4.0e-10], [6.5e-11, -4.0e-10, 1.56e-10]])[2], 1.0, 1e-12);
+
+-- Row volumes that add up to the bucket only up to rounding complete it.
+SELECT
+  assert_near('vpin decimal volumes fill the bucket', fin_vpin(0.1, 0.1, 5, 1.0 ORDER BY i), 1.0, 1e-9),
+  assert_near('vpin window decimal volumes',
+    (SELECT max(v) FROM (SELECT fin_vpin(0.1, 0.1, 5, 1.0) OVER (ORDER BY i ROWS BETWEEN 49 PRECEDING AND CURRENT ROW) AS v FROM range(50) t(i))), 1.0, 1e-9),
+  assert_eq('vpin short bucket is not complete', fin_vpin(0.1, 0.1, 5, 1.0 ORDER BY i) FILTER (WHERE i < 49), NULL)
+FROM range(50) t(i);
+
+-- A price equal to a reported bin edge belongs to the bin it opens.
+SELECT assert_true('volume profile bins match their edges', bool_and(b.volume = (
+  SELECT count(*) FROM range(160) p(i) WHERE 90.6 + i / 10 >= b.price_low AND (90.6 + i / 10 < b.price_high OR b.price_high = m))))
+FROM (SELECT unnest(fin_volume_profile(90.6 + i / 10, 1.0, 24)) AS b, max(90.6 + i / 10) AS m FROM range(160) t(i));
+
+-- Reflection terms at low volatility, where the normal tail underflows (60-digit reference values).
+SELECT
+  assert_near('barrier low vol up-out call', fin_barrier_price('call', 'up-out', 100.0, 101.0, 122.0, 0.0, 4.2, 0.149, 0.0044, 0.0988), 0.973535658209105, 1e-8),
+  assert_near('barrier low vol down-out call', fin_barrier_price('call', 'down-out', 100.0, 99.65, 97.0, 3.0, 0.294, -0.017, 0.0024, 0.0732), 0.00399976783605635, 1e-8),
+  assert_near('barrier low vol up-in put', fin_barrier_price('put', 'up-in', 100.0, 100.3, 104.6, 3.0, 0.389, 0.0948, 0.0028, 0.0), 2.89137780594703, 1e-8),
+  assert_near('barrier low vol up-in call', fin_barrier_price('call', 'up-in', 100.0, 99.4, 133.0, 0.0, 4.0558, 0.0759, 0.0064, 0.0), 26.0172735874668, 1e-8),
+  assert_near('touch low vol call', fin_bsm_prob_touch('call', 100, 110.5, 1.0, 0.0999, 0.003, 0.0), 0.512660383419702, 1e-10),
+  assert_near('touch low vol put', fin_bsm_prob_touch('put', 100, 89.0, 1.0, 0.0, 0.004, 0.115), 0.357839583709671, 1e-10);
+
+-- A NULL fallback, constant or from a column, does not hide a defined quotient.
+SELECT
+  assert_eq('safe div NULL fallback column', fin_safe_div(2.0, 1.0, fallback), 2.0),
+  assert_eq('safe div NULL fallback constant', fin_safe_div(2.0, 1.0, NULL), 2.0),
+  assert_eq('safe div NULL fallback used', fin_safe_div(2.0, 0.0, fallback), NULL),
+  assert_eq('safe div NULL numerator', fin_safe_div(fallback, 1.0, 5.0), NULL)
+FROM (SELECT NULL::DOUBLE AS fallback);
+
+-- A persistence that rounds to 1 has no finite unconditional variance.
+SELECT assert_true('garch results are finite', isfinite(coalesce(unconditional_variance, 0)) AND isfinite(coalesce(annualized_vol, 0)) AND persistence <= 1)
+FROM fin_garch_fit('(SELECT i, 0.01 * sin(i * -1e300) * (1 + (i % 7) / 3) AS r FROM range(200) t(i))', 'r', 'i');

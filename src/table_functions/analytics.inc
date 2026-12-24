@@ -195,8 +195,8 @@ static unique_ptr<TableRef> GarchFitBindReplace(ClientContext &context, TableFun
 	// Zero-mean GARCH(1,1) maximum likelihood over the rows ordered by order_col.
 	auto query = StringUtil::Format(
 	    "SELECT 1::BIGINT AS p, 1::BIGINT AS q, f.omega AS omega, f.alpha AS alpha, f.beta AS beta, "
-	    "f.alpha + f.beta AS persistence, f.omega / (1.0 - f.alpha - f.beta) AS unconditional_variance, "
-	    "sqrt(252.0 * f.omega / (1.0 - f.alpha - f.beta)) AS annualized_vol, f.loglik AS loglik, "
+	    "f.alpha + f.beta AS persistence, f.omega / nullif(1.0 - f.alpha - f.beta, 0.0) AS unconditional_variance, "
+	    "sqrt(252.0 * f.omega / nullif(1.0 - f.alpha - f.beta, 0.0)) AS annualized_vol, f.loglik AS loglik, "
 	    "f.nobs::BIGINT AS nobs "
 	    "FROM (SELECT finance_garch11_fit_internal(%s::DOUBLE, %s) AS f FROM %s)",
 	    ret, order, table);

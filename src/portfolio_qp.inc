@@ -16,6 +16,8 @@ struct PortfolioQPConfig {
 	double target_return = std::numeric_limits<double>::quiet_NaN();
 	double target_vol = std::numeric_limits<double>::quiet_NaN();
 	double risk_aversion = 1.0;
+	// Optional feasible weights to start target_return from, used when they return no more than the target.
+	vector<double> start;
 	// Units that PortfolioOptimizeSolve divided out; error messages multiply them back.
 	double return_unit = 1.0;
 	double vol_unit = 1.0;
@@ -561,6 +563,9 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 			                            target * config.return_unit);
 		}
 		auto start = lo_bounded ? lo : (hi_bounded ? hi : PortfolioFeasiblePoint(mu, bounds));
+		if (config.start.size() == n && PortfolioQPDot(mu, config.start) <= target) {
+			start = config.start;
+		}
 		auto start_return = PortfolioQPDot(mu, start);
 		if (std::fabs(start_return - target) > ret_tol) {
 			if (target > start_return) {
