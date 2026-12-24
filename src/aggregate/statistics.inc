@@ -978,8 +978,18 @@ struct MutualInformationOperation : public StatHistoryBase {
 		if (!(hi > lo)) {
 			return 0;
 		}
-		auto index = static_cast<idx_t>(std::floor((value - lo) / (hi - lo) * double(bins)));
-		return std::min(index, bins - 1);
+		if (!std::isfinite(hi - lo)) {
+			return Bin(value / 2.0, lo / 2.0, hi / 2.0, bins);
+		}
+		auto index = std::min(static_cast<idx_t>((value - lo) / (hi - lo) * double(bins)), bins - 1);
+		// The product can round across an edge; the edges lo + k * width decide, as in numpy.
+		const double width = (hi - lo) / double(bins);
+		if (index > 0 && value < lo + double(index) * width) {
+			index--;
+		} else if (index + 1 < bins && value >= lo + double(index + 1) * width) {
+			index++;
+		}
+		return index;
 	}
 	template <class STATE>
 	static bool ComputeScalar(STATE &state, double &out) {
@@ -1458,7 +1468,7 @@ struct HalfLifeOperation : public OrderedSeriesBase<1> {
 		vector<std::array<double, 2>> rows;
 		StatSortedSeries<2>(*state.data, rows);
 		const idx_t n = rows.size();
-		if (n < 3) {
+		if (n < 4) {
 			return false;
 		}
 		vector<double> x((n - 1) * 2), y(n - 1), beta, se, residuals;

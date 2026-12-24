@@ -11,6 +11,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include_directories(include)
 
+# GCC and Clang fuse a * b + c where the target has FMA (arm64 always does), which moves results at bin edges and
+# thresholds between platforms. The code calls std::fma where it wants a fused result.
+if(NOT MSVC)
+  add_compile_options(-ffp-contract=off)
+endif()
+
 set(EXTENSION_SOURCES
     src/finance_extension.cpp
     src/scalar.cpp
