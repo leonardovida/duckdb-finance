@@ -5482,3 +5482,92 @@ SELECT
   assert_true('wide cov matrix is psd', fin_matrix_is_psd(cov)),
   assert_eq('wide matrix with a negative direction is not psd', fin_matrix_is_psd(list_transform(cov, lambda row, i: list_transform(row, lambda x, j: CASE WHEN i = 60 AND j = 60 THEN -x ELSE x END))), false)
 FROM (SELECT fin_cov_matrix(d, asset, r).matrix AS cov FROM wide_panel);
+
+-- Ratio macros over sliding frames equal the grouped result over the frame rows.
+WITH grouped_frames AS (
+  SELECT t.i,
+    fin_cagr(r, 12) AS g0,
+    fin_annual_return(r) AS g1,
+    fin_geometric_return(r) AS g2,
+    fin_nav(r, 100) AS g3,
+    fin_log_nav(r) AS g4,
+    fin_gain_to_pain(r) AS g5,
+    fin_profit_factor(r) AS g6,
+    fin_payoff_ratio(r) AS g7,
+    fin_omega_ratio(r, 0.05) AS g8,
+    fin_information_ratio(r, b) AS g9,
+    fin_alpha(r, b, 0.02) AS g10,
+    fin_factor_alpha(r, b) AS g11,
+    fin_jensen_alpha(r, b) AS g12,
+    fin_treynor_ratio(r, b, 0.02) AS g13,
+    fin_up_capture(r, b) AS g14,
+    fin_down_capture(r, b) AS g15,
+    fin_stable_var(r) AS g16,
+    fin_stable_stddev(r, 0) AS g17,
+    fin_alpha_beta(r, b, 0.02) AS gs
+  FROM (SELECT i FROM gold_macro_window) t
+  JOIN gold_macro_window g ON g.i BETWEEN t.i - 7 AND t.i
+  GROUP BY t.i
+), window_frames AS (
+  SELECT i,
+    fin_cagr(r, 12) OVER w AS w0,
+    fin_annual_return(r) OVER w AS w1,
+    fin_geometric_return(r) OVER w AS w2,
+    fin_nav(r, 100) OVER w AS w3,
+    fin_log_nav(r) OVER w AS w4,
+    fin_gain_to_pain(r) OVER w AS w5,
+    fin_profit_factor(r) OVER w AS w6,
+    fin_payoff_ratio(r) OVER w AS w7,
+    fin_omega_ratio(r, 0.05) OVER w AS w8,
+    fin_information_ratio(r, b) OVER w AS w9,
+    fin_alpha(r, b, 0.02) OVER w AS w10,
+    fin_factor_alpha(r, b) OVER w AS w11,
+    fin_jensen_alpha(r, b) OVER w AS w12,
+    fin_treynor_ratio(r, b, 0.02) OVER w AS w13,
+    fin_up_capture(r, b) OVER w AS w14,
+    fin_down_capture(r, b) OVER w AS w15,
+    fin_stable_var(r) OVER w AS w16,
+    fin_stable_stddev(r, 0) OVER w AS w17,
+    fin_alpha_beta(r, b, 0.02) OVER w AS ws
+  FROM gold_macro_window
+  WINDOW w AS (ORDER BY i ROWS BETWEEN 7 PRECEDING AND CURRENT ROW)
+)
+SELECT
+  assert_eq('ratio macro windows match grouped frames', count(*) FILTER (WHERE gold_macro_window_bad(w0, g0)
+    OR gold_macro_window_bad(w1, g1)
+    OR gold_macro_window_bad(w2, g2)
+    OR gold_macro_window_bad(w3, g3)
+    OR gold_macro_window_bad(w4, g4)
+    OR gold_macro_window_bad(w5, g5)
+    OR gold_macro_window_bad(w6, g6)
+    OR gold_macro_window_bad(w7, g7)
+    OR gold_macro_window_bad(w8, g8)
+    OR gold_macro_window_bad(w9, g9)
+    OR gold_macro_window_bad(w10, g10)
+    OR gold_macro_window_bad(w11, g11)
+    OR gold_macro_window_bad(w12, g12)
+    OR gold_macro_window_bad(w13, g13)
+    OR gold_macro_window_bad(w14, g14)
+    OR gold_macro_window_bad(w15, g15)
+    OR gold_macro_window_bad(w16, g16)
+    OR gold_macro_window_bad(w17, g17)
+    OR gold_macro_window_bad(ws.alpha, gs.alpha) OR gold_macro_window_bad(ws.beta, gs.beta)), 0::BIGINT),
+  assert_eq('ratio macro window with inf is null', count(*) FILTER (WHERE i BETWEEN 17 AND 24 AND coalesce(w0, w3, w6, w9, w10, w14, w16) IS NOT NULL), 0::BIGINT),
+  assert_eq('ratio macro windows without inf are set', count(*) FILTER (WHERE i > 24 AND (w0 IS NULL OR w3 IS NULL OR w6 IS NULL OR w9 IS NULL OR w10 IS NULL OR w14 IS NULL OR w16 IS NULL)), 0::BIGINT)
+FROM window_frames JOIN grouped_frames USING (i);
+
+-- numpy reference values, with a NULL in each column and a NULL rate.
+SELECT
+  assert_near('alpha with NULL rows and rates', fin_alpha(r, b, rf, 12), -0.010000000000000002, 1e-12),
+  assert_near('alpha beta slope', (fin_alpha_beta(r, b)).beta, 1.75, 1e-12),
+  assert_near('information ratio complete pairs', fin_information_ratio(r, b, 1), 0.1986798535597565, 1e-12),
+  assert_near('up capture', fin_up_capture(r, b), 2.0, 1e-12),
+  assert_near('down capture', fin_down_capture(r, b), 1.5, 1e-12)
+FROM (VALUES (0.01, 0.01, 0.0), (0.03, 0.01, NULL), (-0.02, -0.01, 0.0), (-0.01, -0.01, 0.0), (NULL, 0.5, 0.0), (0.7, NULL, 0.0)) t(r, b, rf);
+
+SELECT
+  assert_eq('nav after a total loss', fin_nav(r, 100), 0.0),
+  assert_eq('log nav after a total loss', fin_log_nav(r), NULL),
+  assert_eq('cagr after a total loss', fin_cagr(r), -1.0),
+  assert_eq('running nav', list(nav), [1.5, 0.0, 0.0])
+FROM (SELECT i, r, fin_nav(r) OVER (ORDER BY i) AS nav FROM (VALUES (1, 0.5), (2, -1.0), (3, 0.25)) t(i, r) ORDER BY i);

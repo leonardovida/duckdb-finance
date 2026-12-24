@@ -160,8 +160,10 @@ the result.
    For a file scan or subquery, pass a parenthesized query as the name:
    `fin_tick_bars('(FROM read_parquet(''trades.parquet''))', 'ts', 'price', 100)`.
 7. **Windowing a multi-aggregate macro.** Macros that combine several
-   aggregates (for example `fin_calmar`) cannot run with `OVER`. Use a native
-   aggregate, or a correlated subquery over the frame rows.
+   aggregates (for example `fin_calmar`) cannot run with `OVER`. Divide their
+   windowed parts instead:
+   `fin_cagr(r) OVER w / nullif(abs(fin_max_drawdown(r) OVER w), 0)`.
+   The conventions in the function reference list the macros that do run.
 8. **Struct results.** Functions such as `fin_bsm_greeks`, `fin_macd`, and
    `fin_bbands` return a `STRUCT`. Read a field with
    `(fin_bsm_greeks(spec)).delta`, or expand with `SELECT unnest(...)`.

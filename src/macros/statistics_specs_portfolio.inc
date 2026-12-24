@@ -54,7 +54,7 @@
     {"fin_risk_parity_weights", "(cov_matrix, budgets := NULL, tol := 1e-8, max_iter := 1000) AS finance_risk_parity_weights_internal(cov_matrix, budgets, tol, max_iter)"},
     {"fin_max_sharpe_weights", "(mu, cov_matrix, risk_free := 0.0, long_only := true) AS finance_max_sharpe_weights_internal(mu, cov_matrix, risk_free, long_only)"},
     {"fin_black_litterman_returns", "(market_weights, cov_matrix, views_p, views_q, tau := 0.05, omega := NULL, risk_aversion := 2.5) AS finance_black_litterman_internal(market_weights, cov_matrix, views_p, views_q, tau, omega, risk_aversion)"},
-    {"fin_factor_alpha", "(r, factor_r, risk_free := 0.0, annualization := 252) AS finance_alpha_internal(r, factor_r, risk_free, annualization, 'fin_factor_alpha')"},
+    {"fin_factor_alpha", "(r, factor_r, risk_free := 0.0, annualization := 252) AS finance_finite_internal(finance_alpha_ratio_internal(r::DOUBLE, factor_r::DOUBLE, finance_checked_periodic_rate_internal('fin_factor_alpha', 'risk_free', risk_free, annualization)) * finance_annualization_internal('fin_factor_alpha', annualization))"},
     {"fin_factor_ic", "(factor, forward_return, method := 'spearman') AS finance_factor_ic_internal(factor::DOUBLE, forward_return::DOUBLE, method)"},
     {"fin_rank_ic", "(factor, forward_return) AS finance_factor_ic_internal(factor::DOUBLE, forward_return::DOUBLE, 'spearman')"},
     {"fin_factor_turnover", "(ts, asset, factor, period := 1) AS finance_factor_turnover_internal(ts, CASE WHEN asset IS NULL THEN NULL ELSE (hash(asset) >> 11)::BIGINT END, factor::DOUBLE, period)"},
