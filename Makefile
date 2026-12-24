@@ -23,7 +23,7 @@ TEST_BUILD ?= debug
 # CI uses the debug build (same sanitizers, assertions and verification), optimized so that the tests run several times
 # faster. The extension takes its DuckDB symbols from the shell, so a cached shell is all that it needs.
 CI_BUILD_DIR ?= $(DUCKDB_ROOT)/build/ci
-CI_CMAKE_FLAGS = -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCXX_EXTRA=-O1 -g1" -DDEBUG_MOVE=1 -DEXTENSION_STATIC_BUILD=0 \
+CI_CMAKE_FLAGS = -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCXX_EXTRA=-O1 -g1" -DDEBUG_MOVE=1 -DEXTENSION_STATIC_BUILD=0 -DEXPORT_DYNAMIC_SYMBOLS=1 \
 	-DDUCKDB_EXTENSION_CONFIGS="$(EXTENSION_CONFIG)" -DBUILD_EXTENSIONS= -DSKIP_EXTENSIONS=parquet \
 	-DLINK_CORE_EXTENSIONS=OFF -DSTATICALLY_LINK_EXTENSIONS= -DDUCKDB_CAPABILITIES= -DBUILD_UNITTESTS=0 \
 	-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
