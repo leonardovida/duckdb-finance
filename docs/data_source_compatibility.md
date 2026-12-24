@@ -18,6 +18,9 @@ That makes them work with ordinary tables, MotherDuck tables, CSV scans, Parquet
 scans, Iceberg-derived views, or any other relation DuckDB can query after you
 wrap it in a view.
 
+For MotherDuck tables, run the query from a DuckDB client that has `finance`
+loaded; see [MotherDuck]({{ '/installation/#motherduck' | relative_url }}).
+
 ## Canonical Shapes
 
 | Shape | Required Columns | Helper |

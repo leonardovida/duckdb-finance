@@ -106,6 +106,44 @@ place a TLS-terminating reverse proxy in front of the server for remote access.
 `scripts/quack_server_smoke.py` runs these scenarios against a DuckDB 2.0 CLI
 with a client that does not have `finance` installed.
 
+## MotherDuck
+
+MotherDuck supports DuckDB 2.0.1, the version `finance` targets. Its cloud
+compute does
+[not load community extensions](https://motherduck.com/docs/concepts/extensions/duckdb-extensions/),
+so `fin_*` functions run in a DuckDB process that you control, connected to
+MotherDuck. Load `finance` before you attach:
+
+```sql
+INSTALL finance FROM community;
+LOAD finance;
+ATTACH 'md:';
+
+SELECT asset_id, fin_volatility(return_decimal) AS volatility
+FROM my_db.main.returns
+GROUP BY asset_id;
+```
+
+| Where the query runs | `fin_*` available |
+| --- | --- |
+| Local DuckDB client (CLI, Python, and other drivers) attached to `md:` | Yes, after `LOAD finance` |
+| [Flight](https://motherduck.com/docs/concepts/compute/flights/) that opens an in-process DuckDB connection and loads `finance` | Yes |
+| MotherDuck web UI, remote MCP server, or Postgres endpoint | No |
+
+To use results where `finance` is not available, compute them in a local client
+or a Flight and store them in a MotherDuck table:
+
+```sql
+ATTACH 'md:';
+CREATE OR REPLACE TABLE my_db.main.asset_volatility AS
+SELECT asset_id, fin_volatility(return_decimal) AS volatility
+FROM my_db.main.returns
+GROUP BY asset_id;
+```
+
+Use a DuckDB version that your MotherDuck region
+[supports](https://motherduck.com/docs/troubleshooting/version-lifecycle-schedules/).
+
 ## Source Build
 
 Clone DuckDB and this repository in any layout, then point `DUCKDB_ROOT` at the
