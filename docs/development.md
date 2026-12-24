@@ -109,17 +109,21 @@ CI always runs the static coverage gates:
 make ci-static
 ```
 
-Pull requests that touch source, tests, examples, build files, workflow files,
-or other runtime-sensitive paths also run the DuckDB-backed gate:
+Pull requests and pushes to `main` that touch source, tests, examples, docs,
+build files or workflow files also run the DuckDB-backed gate, `make ci-duckdb`.
+
+CI builds DuckDB with the options in `CI_CMAKE_FLAGS` (`Makefile`): the debug
+build with its sanitizers, assertions and verification, compiled with `-O1`. It
+caches the DuckDB shell and compiles only the extension. To use the same build
+locally, with `ccache` and `ninja` installed:
 
 ```sh
-make ci-duckdb DUCKDB_ROOT=/path/to/duckdb
+export DUCKDB_ROOT=/path/to/duckdb
+make ci-build-duckdb        # once
+make ci-build-extension     # after each source change
+make -j4 ci-duckdb TEST_BUILD= DUCKDB=$DUCKDB_ROOT/build/ci/duckdb \
+  EXTENSION_PATH=$DUCKDB_ROOT/build/ci/extension/finance/finance.duckdb_extension
 ```
-
-Source-sensitive pushes to `main`, merge-queue events, and manual runs also
-execute the DuckDB-backed gate. This
-keeps documentation-only checks fast without weakening behavior checks for
-extension changes.
 
 ## Adding A Function
 

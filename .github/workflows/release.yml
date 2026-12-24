@@ -1,180 +1,296 @@
 name: Release
 
+# Three ways to release, all ending in the same jobs:
+# - run this workflow by hand with a version bump;
+# - merge a version bump (scripts/prepare_release.py) to main;
+# - push a vX.Y.Z tag.
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "patch, minor, major, X.Y.Z, or current (release the untagged version that main already states)"
+        required: true
+        default: patch
+      dry_run:
+        description: "Check and build everything, publish nothing"
+        type: boolean
+        default: false
   push:
+    branches: [main]
+    paths: [extension_config.cmake]
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release
   cancel-in-progress: false
 
 env:
   DUCKDB_VERSION: v2.0.1
   EXTENSION_CI_TOOLS_VERSION: v2.0-cyanoptera
-  EXTENSION_NAME: finance
 
 jobs:
-  validate:
-    name: Validate release metadata
+  prepare:
+    name: Prepare version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
     outputs:
+      release: ${{ steps.version.outputs.release }}
       version: ${{ steps.version.outputs.version }}
-      sha: ${{ steps.version.outputs.sha }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.commit.outputs.sha }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Validate tag and community manifest
+      - name: Decide what to release
         id: version
+        env:
+          BUMP: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          release_sha="$(git rev-list -n 1 "$GITHUB_REF_NAME")"
-          python3 scripts/check_release_metadata.py \
-            --tag "$GITHUB_REF_NAME" \
-            --sha "$release_sha" \
-            --render dist/community-extension/description.yml
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          echo "sha=${release_sha}" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main && "$DRY_RUN" != true ]]; then
+            echo "::error::Releases are made from main; run this branch with dry_run."
+            exit 1
+          fi
+          if [[ -n "$BUMP" && "$BUMP" != current ]]; then
+            version="$(python3 scripts/prepare_release.py "$BUMP")"
+          else
+            version="$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["version-string"])')"
+          fi
+          tag="v$version"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "::error::$tag is already released; choose a version bump."
+              exit 1
+            fi
+            echo "$tag is already released." >> "$GITHUB_STEP_SUMMARY"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "release=true"
+            echo "version=$version"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Upload rendered community manifest
-        uses: actions/upload-artifact@v7
-        with:
-          name: community-extension-description
-          path: dist/community-extension/description.yml
+      - name: Validate metadata, documentation and generated files
+        if: steps.version.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python3 scripts/check_release_metadata.py --tag "$TAG"
+          make ci-static
 
-  build-extension:
-    name: Build release artifacts
-    needs: validate
+      # main accepts changes through pull requests only.
+      - name: Commit the version
+        id: commit
+        if: steps.version.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain)" || "$DRY_RUN" == true ]]; then
+            git --no-pager diff
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "release/$TAG"
+          git add -A
+          git commit -m "prepare finance $VERSION release"
+          git push --force origin "release/$TAG"
+          url="$(gh pr create --base main --head "release/$TAG" --title "prepare finance $VERSION release" \
+            --body "Version bump and release notes for $VERSION, made by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")"
+          gh pr merge "$url" --squash --delete-branch --match-head-commit "$(git rev-parse HEAD)"
+          sha="$(gh pr view "$url" --json mergeCommit --jq .mergeCommit.oid)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    uses: ./.github/workflows/duckdb-check.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  build:
+    name: Build
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
-    secrets: inherit
     with:
       duckdb_version: v2.0.1
       ci_tools_version: v2.0-cyanoptera
       extension_name: finance
-      reduced_ci_mode: enabled
-      # Keep one Windows artifact and drop the redundant MinGW leg, which is
-      # consistently the slowest/noisiest release build for this extension.
-      exclude_archs: windows_amd64_mingw
+      override_repository: ${{ github.repository }}
+      override_ref: ${{ needs.prepare.outputs.sha }}
+      # The reduced mode builds the other platforms only after linux_amd64; build all of them at once instead.
+      reduced_ci_mode: disabled
+      exclude_archs: windows_amd64_mingw;wasm_mvp;wasm_threads
       build_duckdb_shell: false
-      # Windows runners currently fail unrelated DuckDB core tests while the
-      # finance extension build succeeds. Release publishing only needs the
-      # signed extension artifacts; source behavior is covered before tagging.
+      # The checks job and the test job below cover behavior.
       skip_tests: true
 
-  github-release:
-    name: Publish GitHub release
-    needs:
-      - validate
-      - build-extension
-    runs-on: ubuntu-latest
+  test:
+    name: Test ${{ matrix.arch }}
+    needs: [prepare, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: linux_amd64, cli: linux-amd64, runner: ubuntu-latest }
+          - { arch: linux_arm64, cli: linux-arm64, runner: ubuntu-24.04-arm }
+          - { arch: osx_arm64, cli: osx-arm64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     steps:
-      - name: Check out repository
+      - name: Check out release commit
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.sha }}
 
-      - name: Download release artifacts
+      - name: Download the built extension
         uses: actions/download-artifact@v8
         with:
-          path: dist/release-assets
+          name: finance-${{ env.DUCKDB_VERSION }}-extension-${{ matrix.arch }}
+          path: dist
 
-      - name: Stage uniquely named release assets
+      - name: Test the built extension with the released DuckDB CLI
+        env:
+          CLI: ${{ matrix.cli }}
         run: |
           set -euo pipefail
-          rm -rf dist/release-upload
-          mkdir -p dist/release-upload
+          curl -fsSL "https://install.duckdb.org/${DUCKDB_VERSION}/duckdb-cli-${CLI}.tar.gz" | tar -xz -C dist
+          make --keep-going ci-duckdb TEST_BUILD= DUCKDB="$PWD/dist/duckdb" \
+            EXTENSION_PATH="$PWD/dist/finance.duckdb_extension"
 
-          while IFS= read -r -d '' file; do
-            artifact="$(basename "$(dirname "$file")")"
-            base="$(basename "$file")"
-            case "$artifact/$base" in
-              community-extension-description/description.yml)
-                target="finance-${GITHUB_REF_NAME}-community-extension-description.yml"
-                ;;
-              *)
-                target="${artifact}-${base}"
-                ;;
-            esac
-            cp "$file" "dist/release-upload/$target"
-          done < <(find dist/release-assets -type f -print0)
+  publish:
+    name: Publish GitHub release
+    needs: [prepare, checks, build, test]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
 
-          find dist/release-upload -maxdepth 1 -type f -print | sort
+      - name: Download built extensions
+        uses: actions/download-artifact@v8
+        with:
+          pattern: finance-*-extension-*
+          path: dist/artifacts
+
+      - name: Collect release assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist/assets
+          for file in dist/artifacts/*/*; do
+            cp "$file" "dist/assets/$(basename "$(dirname "$file")")-$(basename "$file")"
+          done
+          python3 scripts/check_release_metadata.py --tag "$TAG" --sha "$RELEASE_SHA" \
+            --render "dist/assets/finance-${TAG}-community-extension-description.yml"
+          ls -l dist/assets
 
       - name: Write release notes
-        env:
-          VERSION: ${{ needs.validate.outputs.version }}
-          RELEASE_SHA: ${{ needs.validate.outputs.sha }}
         run: |
           set -euo pipefail
-          previous_tag="$(git describe --tags --abbrev=0 "${RELEASE_SHA}^" 2>/dev/null || true)"
-          if [[ -n "$previous_tag" ]]; then
-            full_diff="https://github.com/${GITHUB_REPOSITORY}/compare/${previous_tag}...${GITHUB_REF_NAME}"
-          else
-            full_diff="https://github.com/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}"
-          fi
-          commit_url="https://github.com/${GITHUB_REPOSITORY}/commit/${RELEASE_SHA}"
-          run_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-
-          notes_file=".github/release-notes/${GITHUB_REF_NAME}.md"
-          if [[ -f "$notes_file" ]]; then
-            cat "$notes_file" > release-notes.md
-            cat >> release-notes.md <<EOF
+          repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          run_url="$repository/actions/runs/$GITHUB_RUN_ID"
+          previous_tag="$(git describe --tags --abbrev=0 "${RELEASE_SHA}^")"
+          cat ".github/release-notes/${TAG}.md" - > release-notes.md <<EOF
 
           ## Build and verification
 
-          - Built release artifacts for DuckDB ${DUCKDB_VERSION} with extension-ci-tools ${EXTENSION_CI_TOOLS_VERSION}. ${run_url}
-          - Included a community extension manifest pinned to the release commit ${RELEASE_SHA}. ${commit_url}
-          - Release metadata validation and the extension distribution build completed in GitHub Actions. Matrix tests use the existing skip policy; source behavior is checked before tagging. ${run_url}
+          - Built for DuckDB ${DUCKDB_VERSION} with extension-ci-tools ${EXTENSION_CI_TOOLS_VERSION} from commit [${RELEASE_SHA:0:7}]($repository/commit/${RELEASE_SHA}).
+          - The sanitizer checks passed on this commit, and the Linux and macOS binaries passed the SQL tests in the released DuckDB CLI. [Workflow run]($run_url)
 
-          **Full diff:** ${full_diff}
-          EOF
-            exit 0
-          fi
-
-          cat > release-notes.md <<EOF
-          ## Highlights
-
-          - Release DuckDB Finance ${VERSION} as a tagged community-extension build from ${commit_url}.
-
-          ## Tooling and Release
-
-          - Built release artifacts for DuckDB ${DUCKDB_VERSION} with DuckDB extension-ci-tools ${EXTENSION_CI_TOOLS_VERSION}. ${run_url}
-          - Included a release-ready community extension manifest with repo.ref pinned to ${RELEASE_SHA}. ${commit_url}
-
-          ## Compatibility
-
-          - No breaking changes are expected unless this release is explicitly marked as a breaking release. ${commit_url}
-
-          ## Verification
-
-          - Release metadata validation and DuckDB extension distribution build completed in GitHub Actions. ${run_url}
-
-          **Full diff:** ${full_diff}
+          **Full diff:** $repository/compare/${previous_tag}...${TAG}
           EOF
 
       - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mapfile -d '' assets < <(find dist/release-upload -type f -print0)
-          title="DuckDB Finance ${{ needs.validate.outputs.version }}"
-
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" \
-              --title "$title" \
-              --notes-file release-notes.md
-            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "DuckDB Finance $VERSION" --notes-file release-notes.md
+            gh release upload "$TAG" dist/assets/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" \
-              "${assets[@]}" \
-              --verify-tag \
-              --title "$title" \
-              --notes-file release-notes.md
+            gh release create "$TAG" dist/assets/* --target "$RELEASE_SHA" \
+              --title "DuckDB Finance $VERSION" --notes-file release-notes.md
           fi
+
+  community:
+    name: Update community catalog
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # A classic token with the public_repo scope: the workflow's own token cannot open pull requests elsewhere.
+      GH_TOKEN: ${{ secrets.COMMUNITY_EXTENSIONS_TOKEN }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+      UPSTREAM: duckdb/community-extensions
+      FORK: ${{ github.repository_owner }}/community-extensions
+      MANIFEST: extensions/finance/description.yml
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Open the catalog pull request
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/$UPSTREAM/main/$MANIFEST" -o description.yml
+          python3 scripts/check_release_metadata.py --tag "$TAG" --sha "$RELEASE_SHA" --pin description.yml
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::The COMMUNITY_EXTENSIONS_TOKEN secret is not set, so the community catalog was not updated."
+            {
+              echo "Submit this as \`$MANIFEST\` to https://github.com/$UPSTREAM:"
+              echo '```yaml'
+              cat description.yml
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="finance-$TAG"
+          gh repo sync "$FORK" --source "$UPSTREAM" --branch main
+          base="$(gh api "repos/$FORK/git/ref/heads/main" --jq .object.sha)"
+          gh api "repos/$FORK/git/refs" -f ref="refs/heads/$branch" -f sha="$base" >/dev/null ||
+            gh api -X PATCH "repos/$FORK/git/refs/heads/$branch" -f sha="$base" -F force=true >/dev/null
+          blob="$(gh api "repos/$FORK/contents/$MANIFEST?ref=$branch" --jq .sha)"
+          gh api -X PUT "repos/$FORK/contents/$MANIFEST" -f branch="$branch" -f sha="$blob" \
+            -f message="finance: update to $VERSION" -f content="$(base64 -w0 description.yml)" >/dev/null
+          url="$(gh pr list --repo "$UPSTREAM" --author "${FORK%%/*}" --head "$branch" --json url --jq '.[0].url // empty')"
+          if [[ -z "$url" ]]; then
+            url="$(gh pr create --repo "$UPSTREAM" --base main --head "${FORK%%/*}:$branch" --title "finance: update to $VERSION" \
+              --body "New version [$VERSION]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG).")"
+          fi
+          echo "Community catalog: $url" >> "$GITHUB_STEP_SUMMARY"

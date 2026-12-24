@@ -32,11 +32,20 @@ def render_exact_ref(text: str, sha: str) -> str:
     return rendered
 
 
+def pin_manifest(text: str, version: str, sha: str) -> str:
+    """Point a catalog manifest to a release and leave its other fields, which reviewers may have edited, alone."""
+    pinned, count = re.subn(r"(?m)^(  version:[ ]*)\S+[ ]*$", rf"\g<1>{version}", text)
+    if count != 1:
+        raise ValueError("the catalog manifest must contain exactly one extension.version entry")
+    return render_exact_ref(pinned, sha)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", help="release tag, for example v0.1.0")
     parser.add_argument("--sha", help="exact commit SHA to render into the community extension manifest")
     parser.add_argument("--render", type=Path, help="write a release-ready manifest with repo.ref pinned to --sha")
+    parser.add_argument("--pin", type=Path, help="set version and repo.ref in an existing manifest to this release and --sha")
     args = parser.parse_args()
 
     text = read(DESCRIPTION)
@@ -80,8 +89,8 @@ def main() -> int:
         if expected != version:
             errors.append(f"tag {args.tag} does not match extension.version {version}")
 
-    if args.render and not args.sha:
-        errors.append("--render requires --sha")
+    if (args.render or args.pin) and not args.sha:
+        errors.append("--render and --pin require --sha")
 
     if errors:
         print("Release metadata check failed:")
@@ -89,12 +98,15 @@ def main() -> int:
             print(f"  {error}")
         return 1
 
+    if args.pin:
+        args.pin.write_text(pin_manifest(read(args.pin), version, args.sha), encoding="utf-8")
+        print(f"Pinned {args.pin} to finance {version}")
     if args.render:
         rendered = render_exact_ref(text, args.sha)
         args.render.parent.mkdir(parents=True, exist_ok=True)
         args.render.write_text(rendered, encoding="utf-8")
         print(f"Rendered release manifest to {args.render}")
-    else:
+    if not args.render and not args.pin:
         print(f"Release metadata is valid for finance {version}.")
     return 0
 
