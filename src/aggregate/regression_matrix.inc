@@ -124,7 +124,8 @@ struct DecayOperation : public FinOperationDefaults {
 		SetHalflife(state, row.v[key_column + 1]);
 		const double value = HAS_VALUE ? row.v[0] : 1.0;
 		const double key = row.v[key_column];
-		if (!std::isfinite(value) || !std::isfinite(key)) {
+		// Infinite timestamps are stored as +/-INT64_MAX.
+		if (!std::isfinite(value) || !(std::abs(key) < 9223372036854775807.0)) {
 			state.invalid = true;
 			return;
 		}

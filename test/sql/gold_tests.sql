@@ -5425,3 +5425,31 @@ FROM (SELECT NULL::DOUBLE AS fallback);
 -- A persistence that rounds to 1 has no finite unconditional variance.
 SELECT assert_true('garch results are finite', isfinite(coalesce(unconditional_variance, 0)) AND isfinite(coalesce(annualized_vol, 0)) AND persistence <= 1)
 FROM fin_garch_fit('(SELECT i, 0.01 * sin(i * -1e300) * (1 + (i % 7) / 3) AS r FROM range(200) t(i))', 'r', 'i');
+
+-- Mutual information bins values on a bin edge like numpy.histogram2d, and splits ranges wider than DOUBLE.
+SELECT assert_near('mutual information edge values', fin_mutual_information(i::DOUBLE / 10, (i * 3 % 31)::DOUBLE / 10, 10), 1.2072412652620124, 1e-12)
+FROM range(31) t(i);
+SELECT assert_near('mutual information wide range', fin_mutual_information(x, y, 4), 1.0397207708399179, 1e-12)
+FROM (VALUES (1e308, 1.0), (-1e308, 2.0), (0.0, 3.0), (5.0, 4.0)) t(x, y);
+
+-- Only losses: gross profit is 0, so the factor is 0. Without losses it is undefined.
+SELECT
+  assert_eq('profit factor only losses', fin_profit_factor(-r), 0.0),
+  assert_eq('profit factor only gains', fin_profit_factor(r), NULL),
+  assert_eq('profit factor empty', fin_profit_factor(NULL::DOUBLE), NULL)
+FROM (VALUES (0.01), (0.02)) t(r);
+
+SELECT
+  assert_eq('parametric var negative vol', fin_parametric_var(0.0, -0.2), NULL),
+  assert_eq('parametric cvar negative vol', fin_parametric_cvar(0.0, -0.2), NULL),
+  assert_eq('parametric var t negative vol', fin_parametric_var(0.0, -0.2, 0.95, 1.0, 't', 5), NULL),
+  assert_eq('parametric cvar t negative vol', fin_parametric_cvar(0.0, -0.2, 0.95, 1.0, 't', 5), NULL),
+  assert_near('parametric var zero vol', fin_parametric_var(0.01, 0.0), -0.01, 1e-15);
+
+-- Timestamps at the ends of the range: infinity is not a number of seconds, and wide spans do not overflow.
+SELECT
+  assert_eq('decay avg infinite timestamp', fin_exp_decay_avg(x, ts, INTERVAL 1 DAY), NULL),
+  assert_eq('decay count infinite timestamp', fin_exp_decay_count(ts, INTERVAL 1 DAY), NULL)
+FROM (VALUES (1.0, TIMESTAMP '2020-01-01'), (3.0, 'infinity'::TIMESTAMP)) t(x, ts);
+SELECT assert_near('rate over a wide span', fin_rate(x, ts, 'day'), 2.0 / 142444575.0, 1e-20)
+FROM (VALUES (1.0, TIMESTAMP '-100000-01-01'), (3.0, TIMESTAMP '290000-01-01')) t(x, ts);
