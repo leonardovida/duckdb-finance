@@ -3084,6 +3084,247 @@ SELECT
   assert_near('roll spread sliding frame', max(w) FILTER (WHERE i = 39), 0.1108257774219274, 1e-12)
 FROM series;
 
+-- Trend and signal indicators: references are pandas and TA-Lib building blocks
+-- (rolling sums and extremes, ATR, EMA) on gold_vbars.
+WITH series AS (
+  SELECT i, fin_supertrend(high, low, close, 5, 1.5) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_true('fin_supertrend(high, low, close, 5, 1.5) warm-up rows', bool_and(v IS NULL) FILTER (WHERE i < 5)),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).supertrend row 5', max(v.supertrend) FILTER (WHERE i = 5), 101.95400000000001, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).direction row 5', max(v.direction) FILTER (WHERE i = 5), -1.0, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).lower row 5', max(v.lower) FILTER (WHERE i = 5), 94.976, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).upper row 5', max(v.upper) FILTER (WHERE i = 5), 101.95400000000001, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).supertrend row 31', max(v.supertrend) FILTER (WHERE i = 31), 101.45831104066801, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).direction row 31', max(v.direction) FILTER (WHERE i = 31), 1.0, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).lower row 31', max(v.lower) FILTER (WHERE i = 31), 101.45831104066801, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).upper row 31', max(v.upper) FILTER (WHERE i = 31), 105.74035116746559, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).supertrend row 59', max(v.supertrend) FILTER (WHERE i = 59), 105.69224333608622, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).direction row 59', max(v.direction) FILTER (WHERE i = 59), -1.0, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).lower row 59', max(v.lower) FILTER (WHERE i = 59), 102.80733723420661, 1e-9),
+  assert_near('fin_supertrend(high, low, close, 5, 1.5).upper row 59', max(v.upper) FILTER (WHERE i = 59), 105.69224333608622, 1e-9)
+FROM series;
+
+SELECT assert_near('fin_supertrend(high, low, close, 5, 1.5) grouped', (fin_supertrend(high, low, close, 5, 1.5 ORDER BY i)).supertrend, 105.69224333608622, 1e-9) FROM gold_vbars;
+
+WITH series AS (
+  SELECT i, fin_ichimoku(high, low, 5, 10, 20) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_true('fin_ichimoku(high, low, 5, 10, 20) warm-up rows', bool_and(v IS NULL) FILTER (WHERE i < 19)),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).tenkan row 19', max(v.tenkan) FILTER (WHERE i = 19), 100.18, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).kijun row 19', max(v.kijun) FILTER (WHERE i = 19), 100.39500000000001, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).senkou_a row 19', max(v.senkou_a) FILTER (WHERE i = 19), 100.28750000000001, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).senkou_b row 19', max(v.senkou_b) FILTER (WHERE i = 19), 100.47, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).tenkan row 31', max(v.tenkan) FILTER (WHERE i = 31), 103.395, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).kijun row 31', max(v.kijun) FILTER (WHERE i = 31), 101.27, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).senkou_a row 31', max(v.senkou_a) FILTER (WHERE i = 31), 102.3325, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).senkou_b row 31', max(v.senkou_b) FILTER (WHERE i = 31), 101.185, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).tenkan row 59', max(v.tenkan) FILTER (WHERE i = 59), 104.30000000000001, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).kijun row 59', max(v.kijun) FILTER (WHERE i = 59), 102.92500000000001, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).senkou_a row 59', max(v.senkou_a) FILTER (WHERE i = 59), 103.61250000000001, 1e-9),
+  assert_near('fin_ichimoku(high, low, 5, 10, 20).senkou_b row 59', max(v.senkou_b) FILTER (WHERE i = 59), 102.845, 1e-9)
+FROM series;
+
+SELECT assert_near('fin_ichimoku(high, low, 5, 10, 20) grouped', (fin_ichimoku(high, low, 5, 10, 20 ORDER BY i)).tenkan, 104.30000000000001, 1e-9) FROM gold_vbars;
+
+WITH series AS (
+  SELECT i, fin_cmf(high, low, close, volume) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_true('fin_cmf(high, low, close, volume) warm-up rows', bool_and(v IS NULL) FILTER (WHERE i < 19)),
+  assert_near('fin_cmf(high, low, close, volume) row 19', max(v) FILTER (WHERE i = 19), -0.10691511278456382, 1e-9),
+  assert_near('fin_cmf(high, low, close, volume) row 31', max(v) FILTER (WHERE i = 31), -0.1134467385082707, 1e-9),
+  assert_near('fin_cmf(high, low, close, volume) row 59', max(v) FILTER (WHERE i = 59), -0.11203158053190518, 1e-9)
+FROM series;
+
+SELECT assert_near('fin_cmf(high, low, close, volume) grouped', fin_cmf(high, low, close, volume ORDER BY i), -0.11203158053190518, 1e-9) FROM gold_vbars;
+
+WITH series AS (
+  SELECT i, fin_vortex(high, low, close) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_true('fin_vortex(high, low, close) warm-up rows', bool_and(v IS NULL) FILTER (WHERE i < 14)),
+  assert_near('fin_vortex(high, low, close).plus row 14', max(v.plus) FILTER (WHERE i = 14), 0.8391785150078993, 1e-9),
+  assert_near('fin_vortex(high, low, close).minus row 14', max(v.minus) FILTER (WHERE i = 14), 0.86003159557662, 1e-9),
+  assert_near('fin_vortex(high, low, close).plus row 31', max(v.plus) FILTER (WHERE i = 31), 0.9363181312569524, 1e-9),
+  assert_near('fin_vortex(high, low, close).minus row 31', max(v.minus) FILTER (WHERE i = 31), 0.7007786429365963, 1e-9),
+  assert_near('fin_vortex(high, low, close).plus row 59', max(v.plus) FILTER (WHERE i = 59), 0.8055143788911939, 1e-9),
+  assert_near('fin_vortex(high, low, close).minus row 59', max(v.minus) FILTER (WHERE i = 59), 0.7803142603024017, 1e-9)
+FROM series;
+
+SELECT assert_near('fin_vortex(high, low, close) grouped', (fin_vortex(high, low, close ORDER BY i)).plus, 0.8055143788911939, 1e-9) FROM gold_vbars;
+
+WITH series AS (
+  SELECT i, fin_choppiness(high, low, close) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_true('fin_choppiness(high, low, close) warm-up rows', bool_and(v IS NULL) FILTER (WHERE i < 14)),
+  assert_near('fin_choppiness(high, low, close) row 14', max(v) FILTER (WHERE i = 14), 56.31663059908984, 1e-9),
+  assert_near('fin_choppiness(high, low, close) row 31', max(v) FILTER (WHERE i = 31), 52.911163285296894, 1e-9),
+  assert_near('fin_choppiness(high, low, close) row 59', max(v) FILTER (WHERE i = 59), 50.78452140534135, 1e-9)
+FROM series;
+
+SELECT assert_near('fin_choppiness(high, low, close) grouped', fin_choppiness(high, low, close ORDER BY i), 50.78452140534135, 1e-9) FROM gold_vbars;
+
+WITH series AS (
+  SELECT i, fin_tsi(close, 10, 5, 4) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_true('fin_tsi(close, 10, 5, 4) warm-up rows', bool_and(v IS NULL) FILTER (WHERE i < 17)),
+  assert_near('fin_tsi(close, 10, 5, 4).tsi row 17', max(v.tsi) FILTER (WHERE i = 17), -23.46030441739683, 1e-9),
+  assert_near('fin_tsi(close, 10, 5, 4).signal row 17', max(v.signal) FILTER (WHERE i = 17), -18.683273406844627, 1e-9),
+  assert_near('fin_tsi(close, 10, 5, 4).tsi row 31', max(v.tsi) FILTER (WHERE i = 31), 11.86831517197297, 1e-9),
+  assert_near('fin_tsi(close, 10, 5, 4).signal row 31', max(v.signal) FILTER (WHERE i = 31), 10.955851651199293, 1e-9),
+  assert_near('fin_tsi(close, 10, 5, 4).tsi row 59', max(v.tsi) FILTER (WHERE i = 59), 3.461379101343943, 1e-9),
+  assert_near('fin_tsi(close, 10, 5, 4).signal row 59', max(v.signal) FILTER (WHERE i = 59), 9.729273850777085, 1e-9)
+FROM series;
+
+SELECT assert_near('fin_tsi(close, 10, 5, 4) grouped', (fin_tsi(close, 10, 5, 4 ORDER BY i)).tsi, 3.461379101343943, 1e-9) FROM gold_vbars;
+
+WITH series AS (
+  SELECT i, fin_heikin_ashi(open, high, low, close) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_near('fin_heikin_ashi(open, high, low, close).open row 0', max(v.open) FILTER (WHERE i = 0), 100.4, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).high row 0', max(v.high) FILTER (WHERE i = 0), 101.4, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).low row 0', max(v.low) FILTER (WHERE i = 0), 100.0, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).close row 0', max(v.close) FILTER (WHERE i = 0), 100.55, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).open row 31', max(v.open) FILTER (WHERE i = 31), 103.90235091421707, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).high row 31', max(v.high) FILTER (WHERE i = 31), 103.90235091421707, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).low row 31', max(v.low) FILTER (WHERE i = 31), 101.07, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).close row 31', max(v.close) FILTER (WHERE i = 31), 101.94075000000001, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).open row 59', max(v.open) FILTER (WHERE i = 59), 104.03868549495228, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).high row 59', max(v.high) FILTER (WHERE i = 59), 104.03868549495228, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).low row 59', max(v.low) FILTER (WHERE i = 59), 101.26, 1e-9),
+  assert_near('fin_heikin_ashi(open, high, low, close).close row 59', max(v.close) FILTER (WHERE i = 59), 102.036, 1e-9)
+FROM series;
+
+SELECT assert_near('fin_heikin_ashi(open, high, low, close) grouped', (fin_heikin_ashi(open, high, low, close ORDER BY i)).open, 104.03868549495228, 1e-9) FROM gold_vbars;
+
+-- A touch keeps the previous side; a NULL row repeats the previous result.
+WITH series AS (
+  SELECT i, fin_cross(a, b) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v
+  FROM (VALUES (0, NULL, 1.0), (1, 1.0, 1.0), (2, 2.0, 1.0), (3, 1.0, 1.0), (4, 2.0, 1.0), (5, 1.0, 1.0), (6, 0.5, 1.0),
+    (7, NULL, 1.0), (8, 0.4, 1.0), (9, 3.0, 1.0), (10, 'nan'::DOUBLE, 1.0)) t(i, a, b)
+)
+SELECT assert_eq('fin_cross(a, b) series', list(v ORDER BY i),
+  [NULL, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0, 0.0, 1.0, NULL])
+FROM series;
+
+SELECT
+  assert_eq('fin_cross grouped', fin_cross(a, b ORDER BY i), 1.0::DOUBLE),
+  assert_eq('fin_cmf needs volume', fin_cmf(a + 1, a, a, 0.0, 2 ORDER BY i), NULL),
+  assert_eq('fin_vortex flat bars', fin_vortex(b, b, b, 2 ORDER BY i), NULL),
+  assert_eq('fin_choppiness flat bars', fin_choppiness(b, b, b, 2 ORDER BY i), NULL),
+  assert_eq('fin_tsi flat series', fin_tsi(b, 1, 1, 1 ORDER BY i), {'tsi': 0.0::DOUBLE, 'signal': 0.0::DOUBLE}),
+  assert_eq('fin_supertrend non-finite price', fin_supertrend(a, a, a / 0.0, 2 ORDER BY i), NULL),
+  assert_eq('fin_ichimoku non-finite price in the lookback', fin_ichimoku(if(i = 1, 'inf'::DOUBLE, a), a, 1, 2, 3 ORDER BY i), NULL)
+FROM (VALUES (1, 1.0, 2.0), (2, 1.5, 2.0), (3, 3.0, 2.0)) t(i, a, b);
+
+-- Rows with a NULL input are skipped; a NaN or infinite input makes the result NULL.
+WITH bars AS (SELECT i, open, high, low, close, volume FROM gold_vbars),
+gaps AS (FROM bars UNION ALL SELECT i + 0.5, open, high, low, NULL, volume FROM bars WHERE i % 7 = 3),
+broken AS (SELECT * REPLACE (if(i = 58, 'nan'::DOUBLE, close) AS close) FROM bars),
+infinite AS (SELECT * REPLACE (if(i = 58, 'inf'::DOUBLE, close) AS close) FROM bars)
+SELECT
+  assert_eq('fin_cmf skips NULL rows', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM gaps), (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM bars)),
+  assert_eq('fin_cmf NaN price', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_cmf infinite price', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_vortex skips NULL rows', (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM gaps), (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM bars)),
+  assert_eq('fin_vortex NaN price', (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_vortex infinite price', (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_choppiness skips NULL rows', (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM gaps), (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM bars)),
+  assert_eq('fin_choppiness NaN price', (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_choppiness infinite price', (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_tsi skips NULL rows', (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM gaps), (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM bars)),
+  assert_eq('fin_tsi NaN price', (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_tsi infinite price', (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_heikin_ashi skips NULL rows', (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM gaps), (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM bars)),
+  assert_eq('fin_heikin_ashi NaN price', (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_heikin_ashi infinite price', (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM infinite), NULL);
+
+-- A framed rollup equals the grouped rollup of the same rows.
+WITH bars AS (
+  SELECT i, fin_ohlcv_rollup(open, high, low, close, volume, i) OVER (ORDER BY i ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS framed
+  FROM gold_vbars
+)
+SELECT assert_true('fin_ohlcv_rollup rolling equals grouped', count(*) = 60 AND bool_and(b.framed IS NOT DISTINCT FROM g.grouped))
+FROM bars b JOIN (
+  SELECT e.i, fin_ohlcv_rollup(r.open, r.high, r.low, r.close, r.volume, r.i) AS grouped
+  FROM gold_vbars e JOIN gold_vbars r ON r.i BETWEEN e.i - 4 AND e.i GROUP BY e.i
+) g USING (i);
+
+SELECT
+  assert_near('pivot classic pivot', p.pp, 102.5, 1e-12), assert_near('pivot classic r1', p.r1, 106.0, 1e-12),
+  assert_near('pivot classic r2', p.r2, 108.5, 1e-12), assert_near('pivot classic r3', p.r3, 112.0, 1e-12),
+  assert_near('pivot classic s1', p.s1, 100.0, 1e-12), assert_near('pivot classic s2', p.s2, 96.5, 1e-12),
+  assert_near('pivot classic s3', p.s3, 94.0, 1e-12), assert_eq('pivot classic r4', p.r4, NULL),
+  assert_near('pivot woodie pivot', w.pp, 102.625, 1e-12), assert_near('pivot woodie r1', w.r1, 106.25, 1e-12),
+  assert_near('pivot woodie r3', w.r3, 112.25, 1e-12), assert_near('pivot woodie s3', w.s3, 94.25, 1e-12),
+  assert_near('pivot fibonacci r1', f.r1, 102.5 + 0.382 * 6, 1e-12), assert_near('pivot fibonacci s2', f.s2, 102.5 - 0.618 * 6, 1e-12),
+  assert_near('pivot fibonacci r3', f.r3, 108.5, 1e-12), assert_near('pivot camarilla r3', c.r3, 104.65, 1e-12),
+  assert_near('pivot camarilla s4', c.s4, 99.7, 1e-12), assert_near('pivot camarilla r1', c.r1, 103.55, 1e-12)
+FROM (SELECT fin_pivot_points(105.0, 99.0, 103.5) AS p, fin_pivot_points(105.0, 99.0, 103.0, method := 'Woodie') AS w0,
+  fin_pivot_points(105.0, 99.0, 103.0, 'camarilla') AS c,
+  fin_pivot_points(105.0, 99.0, 103.25, 'woodie') AS w, fin_pivot_points(105.0, 99.0, 103.5, 'fibonacci') AS f);
+
+SELECT
+  assert_eq('pivot NULL price', fin_pivot_points(NULL, 99.0, 103.0), NULL),
+  assert_eq('pivot inverted bar', fin_pivot_points(98.0, 99.0, 98.5), NULL),
+  assert_eq('pivot non-finite price', fin_pivot_points('inf'::DOUBLE, 99.0, 103.0), NULL);
+
+-- Bars of one native state: grouped, windowed, rolled up and compared with plain SQL.
+CREATE OR REPLACE TEMP TABLE bar_ticks AS
+SELECT i, i % 5 AS sym, TIMESTAMP '2026-01-02 09:30:00' + to_seconds(i // 7) AS ts,
+  100 + 3 * sin(i / 50.0) + ((i * 13) % 17) * 0.01 AS price, 1.0 + (i * 7) % 23 AS volume
+FROM range(20000) t(i);
+
+WITH plain AS (
+  SELECT sym, time_bucket(INTERVAL 1 MINUTE, ts) AS bar_ts, first(price ORDER BY ts, price) AS o, max(price) AS h,
+    min(price) AS l, last(price ORDER BY ts, price) AS c, sum(volume) AS v, sum(price * volume) / sum(volume) AS w
+  FROM bar_ticks GROUP BY ALL
+), bars AS (
+  SELECT sym, time_bucket(INTERVAL 1 MINUTE, ts) AS bar_ts, fin_ohlcv(price, volume, ts) AS b, fin_ohlc(price, ts) AS p
+  FROM bar_ticks GROUP BY ALL
+)
+SELECT
+  assert_eq('ohlcv equals plain SQL', count(*) FILTER (WHERE (b.open, b.high, b.low, b.close, b.volume) IS DISTINCT FROM (o, h, l, c, v)
+    OR abs(b.vwap - w) > 1e-9), 0::BIGINT),
+  assert_eq('ohlc equals plain SQL', count(*) FILTER (WHERE p IS DISTINCT FROM {'open': o, 'high': h, 'low': l, 'close': c}), 0::BIGINT)
+FROM plain JOIN bars USING (sym, bar_ts);
+
+WITH minutes AS (
+  SELECT sym, time_bucket(INTERVAL 1 MINUTE, ts) AS ts, unnest(fin_ohlcv(price, volume, ts)) FROM bar_ticks GROUP BY 1, 2
+), rolled AS (
+  SELECT sym, time_bucket(INTERVAL 5 MINUTE, ts) AS bar_ts, fin_ohlcv_rollup(open, high, low, close, volume, ts) AS r
+  FROM minutes GROUP BY ALL
+), direct AS (
+  SELECT sym, time_bucket(INTERVAL 5 MINUTE, ts) AS bar_ts, fin_ohlcv(price, volume, ts) AS d FROM bar_ticks GROUP BY ALL
+)
+SELECT assert_eq('ohlcv rollup equals direct bars',
+  count(*) FILTER (WHERE (r.open, r.high, r.low, r.close, r.volume) IS DISTINCT FROM (d.open, d.high, d.low, d.close, d.volume)), 0::BIGINT)
+FROM rolled JOIN direct USING (sym, bar_ts);
+
+WITH windowed AS (
+  SELECT i, fin_ohlcv(price, volume, i) OVER w AS b, first_value(price) OVER w AS o, max(price) OVER w AS h, min(price) OVER w AS l,
+    price AS c, sum(volume) OVER w AS v
+  FROM bar_ticks WHERE sym = 1 WINDOW w AS (ORDER BY i ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)
+)
+SELECT assert_eq('rolling ohlcv window', count(*) FILTER (WHERE (b.open, b.high, b.low, b.close, b.volume) IS DISTINCT FROM (o, h, l, c, v)), 0::BIGINT)
+FROM windowed;
+
+SELECT
+  assert_eq('ohlcv rollup skips NULL rows', (fin_ohlcv_rollup(o, h, l, c, v, i)).close, 3.0),
+  assert_eq('ohlcv rollup non-finite', fin_ohlcv_rollup(o, h, l, c / 0.0, v, i), NULL),
+  assert_eq('ohlcv negative volume has no vwap', (fin_ohlcv(o, -v, i)).vwap, NULL),
+  assert_eq('ohlcv zero volume has no vwap', (fin_ohlcv(o, 0, i)).vwap, NULL),
+  assert_eq('ohlcv negative volume keeps the prices', (fin_ohlcv(o, -v, i)).close, 2.0)
+FROM (VALUES (1, 1.0, 2.0, 0.5, 1.5, 10.0), (2, 2.0, 4.0, 1.5, 3.0, 5.0), (3, NULL, 9.0, 0.1, 8.0, 7.0)) t(i, o, h, l, c, v);
+
+SELECT assert_eq('ohlc without rows is a bar of NULLs', fin_ohlc(i::DOUBLE, i), {'open': NULL::DOUBLE, 'high': NULL::DOUBLE, 'low': NULL::DOUBLE, 'close': NULL::DOUBLE})
+FROM range(3) t(i) WHERE i > 5;
+
 -- Volume, directional and microstructure indicators are deterministic: grouped
 -- and windowed results are bit-identical for one and eight threads.
 CREATE OR REPLACE TEMP TABLE volume_determinism AS
@@ -3118,7 +3359,15 @@ SELECT sym,
   fin_ad_line(high, low, close, volume) AS g20,
   fin_amihud_illiquidity(close / 100 - 1, close * volume) AS g21,
   fin_kyle_lambda(close - 100, signed_volume) AS g22,
-  fin_volume_profile(close, volume, 7) AS g23
+  fin_volume_profile(close, volume, 7) AS g23,
+  fin_supertrend(high, low, close ORDER BY i) AS g24,
+  fin_ichimoku(high, low ORDER BY i) AS g25,
+  fin_cmf(high, low, close, volume ORDER BY i) AS g26,
+  fin_vortex(high, low, close ORDER BY i) AS g27,
+  fin_choppiness(high, low, close ORDER BY i) AS g28,
+  fin_tsi(close ORDER BY i) AS g29,
+  fin_heikin_ashi(low, high, low, close ORDER BY i) AS g30,
+  fin_cross(close, low + 1 ORDER BY i) AS g31
 FROM volume_determinism GROUP BY sym;
 
 CREATE OR REPLACE TEMP MACRO volume_windowed() AS TABLE
@@ -3141,7 +3390,16 @@ SELECT sym, i,
   fin_vpin(signed_volume, volume, 20, 5000) OVER run AS w15, fin_vpin(signed_volume, volume, 20, 5000) OVER slide AS s15,
   fin_twap(close, ts) OVER run AS w16, fin_twap(close, ts) OVER slide AS s16,
   fin_vwap(close, volume) OVER slide AS s17,
-  fin_ad_line(high, low, close, volume) OVER run AS w18
+  fin_ad_line(high, low, close, volume) OVER run AS w18,
+  fin_supertrend(high, low, close) OVER run AS w24, fin_supertrend(high, low, close) OVER slide AS s24,
+  fin_ichimoku(high, low, 5, 10, 20) OVER run AS w25, fin_ichimoku(high, low, 5, 10, 20) OVER slide AS s25,
+  fin_cmf(high, low, close, volume) OVER run AS w26, fin_cmf(high, low, close, volume) OVER slide AS s26,
+  fin_vortex(high, low, close) OVER run AS w27, fin_vortex(high, low, close) OVER slide AS s27,
+  fin_choppiness(high, low, close) OVER run AS w28, fin_choppiness(high, low, close) OVER slide AS s28,
+  fin_tsi(close, 10, 5, 4) OVER run AS w29, fin_tsi(close, 10, 5, 4) OVER slide AS s29,
+  fin_heikin_ashi(low, high, low, close) OVER run AS w30, fin_heikin_ashi(low, high, low, close) OVER slide AS s30,
+  fin_cross(close, low + 1) OVER run AS w31, fin_cross(close, low + 1) OVER slide AS s31,
+  fin_ohlcv(close, volume, i) OVER run AS w32, fin_ohlcv(close, volume, i) OVER slide AS s32
 FROM volume_determinism
 WINDOW run AS (PARTITION BY sym ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW),
   slide AS (PARTITION BY sym ORDER BY i ROWS BETWEEN 40 PRECEDING AND CURRENT ROW);
@@ -3159,12 +3417,16 @@ SELECT
     (SELECT count(*) FROM (FROM volume_grouped_1 EXCEPT FROM volume_grouped_8)), 0::BIGINT),
   assert_eq('volume indicators window results independent of threads',
     (SELECT count(*) FROM (FROM volume_windowed_1 EXCEPT FROM volume_windowed_8)), 0::BIGINT),
+  assert_eq('bounded trend indicators match on sliding frames',
+    (SELECT count(*) FROM volume_windowed_1 WHERE i >= 7 * 40
+      AND (w25 IS DISTINCT FROM s25 OR w26 IS DISTINCT FROM s26 OR w27 IS DISTINCT FROM s27 OR w28 IS DISTINCT FROM s28)), 0::BIGINT),
   assert_eq('volume indicators grouped value equals last running value',
     (SELECT count(*) FROM volume_grouped_1 g
      JOIN (SELECT sym, max(i) AS i FROM volume_determinism GROUP BY sym) l USING (sym)
      JOIN volume_windowed_1 w ON w.sym = g.sym AND w.i = l.i
      WHERE g.g9 IS DISTINCT FROM w.w9 OR g.g11 IS DISTINCT FROM w.w11 OR g.g15 IS DISTINCT FROM w.w15
-       OR g.g16 IS DISTINCT FROM w.w16), 0::BIGINT);
+       OR g.g16 IS DISTINCT FROM w.w16 OR g.g24 IS DISTINCT FROM w.w24 OR g.g27 IS DISTINCT FROM w.w27
+       OR g.g30 IS DISTINCT FROM w.w30 OR g.g31 IS DISTINCT FROM w.w31), 0::BIGINT);
 
 SELECT
   assert_near('ewma variance optional args', fin_ewma_variance(r, 0.94, 252.0), 0.040298154624000014, 1e-12),

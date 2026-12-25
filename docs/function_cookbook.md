@@ -288,6 +288,32 @@ FROM prices
 WINDOW running AS (ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW);
 ```
 
+Turn indicators into signals with `fin_cross`. Window calls do not nest, so
+compute the lines first and the crossing in the next step. `fin_ohlcv_rollup`
+turns the bars into coarser ones, and `fin_supertrend` adds a trailing stop:
+
+```sql
+WITH bars AS (
+  SELECT DATE '2026-01-01' + i::INTEGER AS d, 100 + 8 * sin(i / 6) AS close, close + 1 AS high, close - 1 AS low,
+    close - 0.3 AS open, 1000 + i AS volume
+  FROM range(120) t(i)
+), lines AS (
+  SELECT *, fin_ema(close, 5) OVER running AS fast, fin_ema(close, 20) OVER running AS slow,
+    (fin_supertrend(high, low, close) OVER running).direction AS trend
+  FROM bars
+  WINDOW running AS (ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+)
+SELECT d, close, trend, fin_cross(fast, slow) OVER (ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS signal
+FROM lines
+QUALIFY signal <> 0
+ORDER BY d;
+
+SELECT date_trunc('week', d) AS week, unnest(fin_ohlcv_rollup(open, high, low, close, volume, d))
+FROM (SELECT DATE '2026-01-05' + i::INTEGER AS d, 100 + i AS open, 102 + i AS high, 99 + i AS low, 101 + i AS close, 1000 AS volume FROM range(14) t(i))
+GROUP BY week
+ORDER BY week;
+```
+
 For tick-derived bars, load ticks into a table and use
 `fin_tick_bars`, `fin_volume_bars`, `fin_dollar_bars`, or
 `fin_imbalance_bars`.

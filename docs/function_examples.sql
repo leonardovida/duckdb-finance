@@ -31,11 +31,38 @@ SELECT fin_chi2_cdf(11.0705, 5.0) AS p;
 -- fin_chi2_inv(p, df)
 SELECT fin_chi2_inv(0.95, 5.0) AS x;
 
+-- fin_choppiness(high, low, close, period := 14)
+SELECT fin_choppiness(high, low, close, 14 ORDER BY ts) AS choppiness
+FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
+
 -- fin_clip(x, lower, upper)
 SELECT fin_clip(12.0, 0.0, 10.0) AS clipped;
 
+-- fin_cmf(high, low, close, volume, period := 20)
+SELECT fin_cmf(high, low, close, volume, 20 ORDER BY ts) AS cmf
+FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
+
+-- fin_cross(a, b)
+WITH averages AS (
+  SELECT ts, fin_ema(close, 5) OVER w AS fast, fin_ema(close, 20) OVER w AS slow
+  FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) AS close FROM range(60) t(i))
+  WINDOW w AS (ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+)
+SELECT ts, fin_cross(fast, slow) OVER (ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS signal
+FROM averages
+QUALIFY signal <> 0
+ORDER BY ts;
+
 -- fin_from_bps(bps)
 SELECT fin_from_bps(125.0) AS decimal_rate;
+
+-- fin_heikin_ashi(open, high, low, close)
+SELECT fin_heikin_ashi(open, high, low, close ORDER BY ts) AS bar
+FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
+
+-- fin_ichimoku(high, low, tenkan_period := 9, kijun_period := 26, senkou_period := 52)
+SELECT fin_ichimoku(high, low, 9, 26, 52 ORDER BY ts) AS ichimoku
+FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
 
 -- fin_money_round
 SELECT fin_money_round(2.345, 2, 'half_even') AS rounded;
@@ -59,6 +86,15 @@ SELECT fin_norm_inv(0.975) AS z;
 
 -- fin_norm_pdf(x)
 SELECT fin_norm_pdf(0.0) AS density;
+
+-- fin_ohlcv_rollup
+SELECT time_bucket(INTERVAL 5 MINUTE, ts) AS bar_ts, fin_ohlcv_rollup(open, high, low, close, volume, ts) AS bar
+FROM (SELECT TIMESTAMP '2026-01-02 09:30:00' + to_minutes(i) AS ts, 100 + i AS open, 102 + i AS high, 99 + i AS low, 101 + i AS close, 1000 AS volume FROM range(10) t(i))
+GROUP BY bar_ts
+ORDER BY bar_ts;
+
+-- fin_pivot_points
+SELECT fin_pivot_points(105.0, 99.0, 102.0, 'camarilla') AS levels;
 
 -- fin_round_to_tick(price, tick, mode := 'nearest')
 SELECT fin_round_to_tick(100.037, 0.05, 'nearest') AS price;
@@ -374,6 +410,10 @@ FROM (VALUES (1.0), (2.0), (4.0)) t(x);
 SELECT fin_stable_var(x, 0) AS population_variance
 FROM (VALUES (1.0), (2.0), (4.0)) t(x);
 
+-- fin_supertrend(high, low, close, period := 10, multiplier := 3)
+SELECT fin_supertrend(high, low, close, 10, 3.0 ORDER BY ts) AS trend
+FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
+
 -- fin_tail_ratio
 SELECT fin_tail_ratio(r, 0.9, 0.1) AS tail_ratio
 FROM (VALUES (0.01), (-0.04), (0.02), (-0.01), (0.03), (-0.02), (0.005), (0.015)) t(r);
@@ -401,6 +441,10 @@ FROM (VALUES (0.010, 0.008), (-0.020, -0.015), (0.015, 0.010), (0.004, 0.002)) t
 SELECT fin_trimmed_mean(x, 0.1, 0.9) AS trimmed_mean
 FROM (VALUES (1.0), (2.0), (3.0), (4.0), (100.0)) t(x);
 
+-- fin_tsi(close, slow_period := 25, fast_period := 13, signal_period := 13)
+SELECT fin_tsi(close, 25, 13, 13 ORDER BY ts) AS tsi
+FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
+
 -- fin_ttest_1samp
 SELECT fin_ttest_1samp(x, 0.0) AS ttest
 FROM (VALUES (0.5), (1.2), (0.8), (1.5), (0.9)) t(x);
@@ -427,6 +471,10 @@ SELECT fin_validate_return(0.05) AS ok, fin_validate_return(-1.5) AS below_total
 -- fin_volatility(r, annualization := 252, ddof := 1)
 SELECT fin_volatility(r, 252, 1) AS volatility
 FROM (VALUES (0.010), (-0.004), (0.006), (0.002), (0.008)) t(r);
+
+-- fin_vortex(high, low, close, period := 14)
+SELECT fin_vortex(high, low, close, 14 ORDER BY ts) AS vortex
+FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
 
 -- fin_weighted_mean
 SELECT fin_weighted_mean(x, w) AS weighted_mean
