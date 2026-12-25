@@ -20,7 +20,7 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 436 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 445 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.

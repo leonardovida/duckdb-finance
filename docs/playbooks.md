@@ -218,6 +218,36 @@ SELECT *
 FROM fin_tick_bars('ticks', 'ts', 'price', 2);
 ```
 
+Trade cost analysis: classify each trade, join the midpoint a second later and
+split the effective spread into what the liquidity provider keeps and the price
+impact. The two parts add up to the effective spread.
+
+```sql
+WITH quotes AS (
+  SELECT ts, price, volume, fin_mid(bid, ask) AS mid, fin_trade_sign(price, bid, ask, lag(price) OVER (ORDER BY ts)) AS side
+  FROM (SELECT ts, price + CASE WHEN volume > 15 THEN 0.03 ELSE -0.03 END AS price, volume, bid, ask FROM ticks)
+)
+SELECT
+  t.ts, t.side,
+  fin_effective_spread_bps(t.side, t.price, t.mid) AS effective,
+  fin_realized_spread_bps(t.side, t.price, t.mid, q.mid) AS realized,
+  fin_price_impact_bps(t.side, t.mid, q.mid) AS impact
+FROM quotes t ASOF JOIN quotes q ON q.ts >= t.ts + INTERVAL 1 SECOND
+ORDER BY t.ts;
+```
+
+Order flow: the change in depth at the best quotes, trade signs without quotes,
+and the cost of an order that walks the book.
+
+```sql
+SELECT
+  fin_order_flow_imbalance(bid, bid_size, ask, ask_size ORDER BY ts) AS order_flow_imbalance,
+  fin_tick_sign(price ORDER BY ts) AS last_trade_side,
+  fin_value_area(fin_volume_profile(price, volume, 4)) AS value_area,
+  fin_book_sweep([100.02, 100.03, 100.05], [300, 500, 1000], 1000) AS market_order
+FROM ticks;
+```
+
 Microstructure note: these helpers are designed for local validation and simple
 signal construction. For exchange-grade analysis, normalize timestamps, session
 filters, quote conditions, trade corrections, and venue-specific rules before
