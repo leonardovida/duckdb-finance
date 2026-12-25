@@ -3172,7 +3172,9 @@ SELECT
   assert_eq('value area empty profile', max(a) FILTER (WHERE k = 5), NULL),
   assert_eq('value area NULL volume', max(a) FILTER (WHERE k = 6), NULL),
   assert_eq('value area equal neighbours are both added', max(a.high - a.low) FILTER (WHERE k = 7), 3.0::DOUBLE),
-  assert_eq('value area whole profile', max(full_area.high) FILTER (WHERE k = 1), 5.0::DOUBLE)
+  assert_eq('value area whole profile', max(full_area.high) FILTER (WHERE k = 1), 5.0::DOUBLE),
+  assert_eq('value area share outside its range', (SELECT list(fin_value_area([{'price_low': 1.0, 'price_high': 2.0, 'volume': 3.0}], share).poc ORDER BY i)
+    FROM (VALUES (1, 0.0), (2, 0.5), (3, 1.5), (4, 'nan'::DOUBLE)) t(i, share)), [NULL, 1.5, NULL, NULL])
 FROM areas;
 
 -- Trend and signal indicators: references are pandas and TA-Lib building blocks

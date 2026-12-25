@@ -325,7 +325,7 @@ static void ValueAreaFunction(DataChunk &args, ExpressionState &, Vector &result
 	ExecuteStructRows<4>(args, result, [&](const PreparedInputs &input, idx_t row, array<double, 4> &v) {
 		auto share = args.ColumnCount() >= 2 ? input.GetDouble(1, row) : 0.7;
 		if (!(share > 0.0) || !(share <= 1.0)) {
-			throw InvalidInputException("share must be greater than 0 and at most 1");
+			return false;
 		}
 		auto &format = input.formats[0];
 		auto entry = UnifiedVectorFormat::GetData<list_entry_t>(format)[format.sel->get_index(row)];
