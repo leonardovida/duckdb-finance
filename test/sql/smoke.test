@@ -966,3 +966,9 @@ statement error
 FROM fin_portfolio_risk_table('(FROM (VALUES (''A'', 0.5), (''B'', 0.5)) t(a, w))', 'a', 'w', '(FROM (VALUES (1, ''A'', 0.1), (2, ''A'', 0.2), (3, ''B'', 0.1), (4, ''B'', 0.3)) t(d, a, r))', 'd', 'r')
 ----
 fin_portfolio_risk_table: covariance is undefined for asset
+
+# The errors do not depend on the selected columns.
+statement error
+SELECT sum(component_vol) FROM fin_portfolio_risk_table('(FROM (VALUES (''A'', 0.5), (''B'', 0.5)) t(a, w))', 'a', 'w', '(FROM (VALUES (1, ''A'', 0.1), (2, ''A'', 0.2)) t(d, a, r))', 'd', 'r')
+----
+fin_portfolio_risk_table: covariance is undefined for asset B
