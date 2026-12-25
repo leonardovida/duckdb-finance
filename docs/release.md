@@ -8,85 +8,64 @@ nav_order: 13
 
 # Release
 
-DuckDB Finance releases are tag-driven. Development lands on `main`; when `main`
-is ready, create a semantic version tag from that commit.
+Releases run entirely in GitHub Actions. Development lands on `main`; a release
+bumps the version there, and the
+[Release workflow](https://github.com/leonardovida/duckdb-finance/actions/workflows/release.yml)
+checks, builds, tests, tags and publishes that commit.
 
 The current release line is `0.3.x`. Patch releases should keep the public SQL
 surface backward-compatible unless the release notes explicitly call out a
 breaking change.
 
-## Maintainer Flow
+## Make A Release
 
-1. Make sure `main` is green.
-2. Confirm `community-extension/description.yml`, `extension_config.cmake`, and
-   `vcpkg.json` have the same target version.
-   Add version-specific highlights, compatibility changes, and validation to
-   `.github/release-notes/vMAJOR.MINOR.PATCH.md`. The workflow uses that file when
-   present and appends the exact build, commit, and comparison links.
-3. Confirm the local checkout is exactly on `origin/main`:
+Use one of these:
 
-   ```sh
-   git switch main
-   git pull --ff-only origin main
-   git status --short --branch
-   ```
+- **From GitHub:** open the Release workflow, choose **Run workflow** on `main`,
+  and enter `patch`, `minor`, `major` or an exact `X.Y.Z`. The workflow drafts
+  the release notes from the commits since the previous tag, and opens and
+  merges the version pull request itself.
+- **From a pull request:** use this to write the release notes by hand. Run
+  `python3 scripts/prepare_release.py patch`, edit
+  `.github/release-notes/vX.Y.Z.md`, and open a pull request. Merging it starts
+  the release.
+- **From a tag:** push `vX.Y.Z` on a commit whose metadata states that version.
 
-4. Run the local static and DuckDB-backed checks:
+The workflow publishes only after every check passes, so a failed run
+creates no tag. Fix the problem on `main` and run the workflow with version `current` to
+release the version that `main` already states.
 
-   ```sh
-   make ci DUCKDB_ROOT=/path/to/duckdb
-   ```
+To try a release without publishing anything, run the workflow with **dry_run**.
+It works on any branch.
 
-5. Validate the release metadata for the intended tag:
+## What The Workflow Does
 
-   ```sh
-   python3 scripts/check_release_metadata.py --tag vX.Y.Z
-   ```
+| Job | Result |
+|---|---|
+| Prepare version | Bumps the version in every file that states it, runs `make ci-static`, and merges the version commit to `main`. |
+| Checks | Runs `make ci-duckdb` on the sanitizer build of that commit. |
+| Build | Builds the extension for Linux and macOS (arm64), Windows and WebAssembly with DuckDB extension-ci-tools. |
+| Test | Runs `make ci-duckdb` on the built Linux and macOS extensions with the released DuckDB CLI. |
+| Publish GitHub release | Creates the tag and the release with the built extensions and the community manifest. |
+| Update community catalog | Opens the pull request that updates `finance` in `duckdb/community-extensions`. |
 
-6. Tag the current `main` commit:
+## Repository Settings
 
-   ```sh
-   git tag vX.Y.Z
-   git push origin vX.Y.Z
-   ```
+Two settings let the workflow do every step. Without them it still publishes a
+release that starts from a pull request or a tag.
 
-7. The release workflow validates the tag, builds release artifacts through
-   DuckDB extension-ci-tools, renders a community extension manifest with
-   `repo.ref` pinned to the tag commit, and creates the GitHub release. It
-   expects the tagged commit to have already passed `main` CI.
-8. Submit the rendered community manifest from the release assets to
-   `duckdb/community-extensions` when publishing or updating the community
-   catalog entry.
-
-## Release Workflow
-
-The workflow is intentionally split:
-
-- `Validate release metadata` checks the semantic tag and renders the community
-  manifest with the exact tag commit SHA.
-- `Build release artifacts` uses DuckDB extension-ci-tools to build the
-  platform artifacts.
-- `Publish GitHub release` uploads uniquely named assets and updates an
-  existing release when a tag is rerun.
-
-Release matrix tests are skipped because the tagged commit must already be green
-on `main`. This keeps release publication fast while preserving behavior
-coverage in CI.
+- **Settings > Actions > General > Allow GitHub Actions to create and approve
+  pull requests** lets **Run workflow** merge the version bump.
+- The Actions secret `COMMUNITY_EXTENSIONS_TOKEN`, a classic personal access
+  token with the `public_repo` scope, opens the community catalog pull request
+  from the `community-extensions` fork. Without it, the job summary shows the
+  manifest to submit by hand.
 
 ## Community Publication
 
-`finance` is available from DuckDB Community Extensions. Release assets include
-the rendered community manifest so maintainers can update the upstream catalog
-entry for new versions.
-
-For each release:
-
-1. Confirm `extensions/finance/description.yml` exists in
-   `duckdb/community-extensions`.
-2. Submit the rendered community manifest from the GitHub release assets when
-   updating the community catalog entry.
-3. Run the manual community install smoke workflow after the upstream catalog
-   update lands.
+`finance` is available from DuckDB Community Extensions. Users get a new version
+after the DuckDB team merges the catalog pull request. The workflow changes only
+`version` and `repo.ref` in the catalog entry.
 
 The community install smoke workflow runs weekly and fails if the upstream
 catalog entry or install path stops working. It verifies:
@@ -97,25 +76,4 @@ LOAD finance;
 ```
 
 and executes `examples/community_install_smoke.sql` against the downloaded DuckDB
-CLI.
-
-## Final Audit
-
-After the GitHub release is created, confirm:
-
-```sh
-gh release view vX.Y.Z --json tagName,targetCommitish,url,isDraft,isPrerelease,assets
-git rev-parse HEAD
-git rev-parse vX.Y.Z
-git ls-remote --tags origin vX.Y.Z
-```
-
-The rendered community manifest asset should include:
-
-- `extension.version` matching the tag without the `v` prefix;
-- `repo.github: leonardovida/duckdb-finance`;
-- `repo.ref` pinned to the exact release commit SHA;
-- `license: MIT`.
-
-The source tree should also keep `extension_config.cmake`'s `EXTENSION_VERSION`
-and `vcpkg.json`'s `version-string` aligned with `extension.version`.
+CLI. Run it by hand after the catalog update lands.

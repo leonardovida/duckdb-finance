@@ -10,7 +10,8 @@ on:
       - 'examples/**'
       - 'scripts/**'
       - 'config/**'
-      - 'docs/function_examples.sql'
+      - 'docs/**'
+      - 'README.md'
       - 'CMakeLists.txt'
       - 'Makefile'
       - 'extension_config.cmake'
@@ -25,7 +26,8 @@ on:
       - 'examples/**'
       - 'scripts/**'
       - 'config/**'
-      - 'docs/function_examples.sql'
+      - 'docs/**'
+      - 'README.md'
       - 'CMakeLists.txt'
       - 'Makefile'
       - 'extension_config.cmake'
@@ -34,6 +36,15 @@ on:
       - '.github/workflows/**'
   merge_group:
     branches: [main]
+  # DuckDB's build comes from a cache that GitHub drops after a week without use.
+  schedule:
+    - cron: "17 5 * * 1,4"
+  workflow_call:
+    inputs:
+      ref:
+        description: "Commit of this repository to check"
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       duckdb_ref:
@@ -53,77 +64,99 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: duckdb-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'DuckDB Checks' }}
+
+env:
+  DUCKDB_REF: ${{ inputs.duckdb_ref || 'v2.0.1' }}
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 200M
 
 jobs:
   duckdb:
     name: ${{ inputs.target || 'ci-duckdb' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
+    env:
+      DUCKDB_ROOT: ${{ github.workspace }}/duckdb
+      CI_BUILD_DIR: ${{ github.workspace }}/duckdb/build/ci
 
     steps:
       - name: Check out extension
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref || github.sha }}
           path: duckdb-finance
-          fetch-depth: 1
 
       - name: Check out DuckDB
         uses: actions/checkout@v7
         with:
           repository: duckdb/duckdb
-          ref: ${{ inputs.duckdb_ref || 'v2.0.1' }}
+          ref: ${{ env.DUCKDB_REF }}
           path: duckdb
-          fetch-depth: 1
-
-      # A DuckDB 2.0 debug build with sanitizers (DuckDB, its core extensions and
-      # this extension) needs about 30 GB; drop preinstalled toolchains we do not use.
-      - name: Free disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            ccache \
-            cmake \
-            mold \
-            ninja-build \
-            python3
+          sudo apt-get install -y --no-install-recommends ccache ninja-build
 
-      - name: Configure compiler cache
+      - name: Identify the build
+        id: build
+        working-directory: duckdb-finance
+        run: |
+          set -euo pipefail
+          id="$({ echo "$ImageOS"; gcc -dumpfullversion; make -s ci-build-id; } | sha256sum | cut -c1-16)"
+          echo "id=${DUCKDB_REF}-${id}" >> "$GITHUB_OUTPUT"
+
+      # The sanitizer build of the DuckDB shell changes only with the DuckDB version, the compiler or the options.
+      - name: Restore DuckDB
+        id: duckdb
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CI_BUILD_DIR }}/duckdb
+          key: duckdb-shell-${{ steps.build.outputs.id }}
+
+      - name: Build DuckDB
+        if: steps.duckdb.outputs.cache-hit != 'true'
+        working-directory: duckdb-finance
+        env:
+          CCACHE_DISABLE: 1
+        run: make ci-build-duckdb
+
+      - name: Save DuckDB
+        if: steps.duckdb.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CI_BUILD_DIR }}/duckdb
+          key: duckdb-shell-${{ steps.build.outputs.id }}
+
+      - name: Restore compiler cache
+        id: ccache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ccache
-          key: ${{ runner.os }}-duckdb-finance-${{ inputs.duckdb_ref || 'v2.0.1' }}-${{ hashFiles('duckdb-finance/CMakeLists.txt', 'duckdb-finance/extension_config.cmake', 'duckdb-finance/vcpkg.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            ${{ runner.os }}-duckdb-finance-${{ inputs.duckdb_ref || 'v2.0.1' }}-
+          key: finance-ccache-${{ steps.build.outputs.id }}-${{ hashFiles('duckdb-finance/src/**', 'duckdb-finance/include/**', 'duckdb-finance/CMakeLists.txt', 'duckdb-finance/extension_config.cmake') }}
+          restore-keys: finance-ccache-${{ steps.build.outputs.id }}-
 
-      - name: Reset compiler cache stats
-        run: ccache --zero-stats
+      - name: Build extension
+        working-directory: duckdb-finance
+        run: |
+          ccache --zero-stats
+          make ci-build-extension
+          ccache --show-stats
+
+      - name: Save compiler cache
+        if: steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       - name: Run DuckDB checks
         working-directory: duckdb-finance
         env:
-          DUCKDB_ROOT: ${{ github.workspace }}/duckdb
-          CMAKE_BUILD_PARALLEL_LEVEL: 2
-          DISABLE_PARQUET: 1
-          DUCKDB_EXTRA_CMAKE_VARIABLES: -DBUILD_EXTENSIONS= -DBUILD_UNITTESTS=0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           CHECK_TARGET: ${{ inputs.target || 'ci-duckdb' }}
-        run: make "$CHECK_TARGET"
-
-      - name: Show compiler cache stats
-        if: always()
-        run: ccache --show-stats
-
-      - name: Save compiler cache
-        if: always() && !cancelled()
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/ccache
-          key: ${{ runner.os }}-duckdb-finance-${{ inputs.duckdb_ref || 'v2.0.1' }}-${{ hashFiles('duckdb-finance/CMakeLists.txt', 'duckdb-finance/extension_config.cmake', 'duckdb-finance/vcpkg.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          make --jobs=4 --keep-going --output-sync=target "$CHECK_TARGET" \
+            TEST_BUILD= DUCKDB="$CI_BUILD_DIR/duckdb" \
+            EXTENSION_PATH="$CI_BUILD_DIR/extension/finance/finance.duckdb_extension"

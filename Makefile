@@ -17,6 +17,16 @@ RELEASE_BUILD_DIR ?= $(DUCKDB_ROOT)/build/release
 GOLD_TRACE_SQL ?= /tmp/duckdb-finance-gold.sql
 COVARIANCE_TRACE_SQL ?= /tmp/duckdb-finance-covariance-workflow.sql
 DUCKDB_EXTRA_CMAKE_VARIABLES ?= -DBUILD_EXTENSIONS=
+# The build that the test targets make first. Set it to an empty value to test the binaries that DUCKDB and
+# EXTENSION_PATH already point to.
+TEST_BUILD ?= debug
+# CI uses the debug build (same sanitizers, assertions and verification), optimized so that the tests run several times
+# faster. The extension takes its DuckDB symbols from the shell, so a cached shell is all that it needs.
+CI_BUILD_DIR ?= $(DUCKDB_ROOT)/build/ci
+CI_CMAKE_FLAGS = -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCXX_EXTRA=-O1 -g1" -DDEBUG_MOVE=1 -DEXTENSION_STATIC_BUILD=0 -DEXPORT_DYNAMIC_SYMBOLS=1 \
+	-DDUCKDB_EXTENSION_CONFIGS="$(EXTENSION_CONFIG)" -DBUILD_EXTENSIONS= -DSKIP_EXTENSIONS=parquet \
+	-DLINK_CORE_EXTENSIONS=OFF -DSTATICALLY_LINK_EXTENSIONS= -DDUCKDB_CAPABILITIES= -DBUILD_UNITTESTS=0 \
+	-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 SQL_TEST_PREAMBLE = printf ".bail on\nLOAD '$(EXTENSION_PATH)';\n"
 SQL_TEST_CLI = "$(DUCKDB)" -no-agent -init /dev/null -unsigned
 
@@ -28,42 +38,58 @@ debug:
 release:
 	$(MAKE) -C $(DUCKDB_ROOT) release EXTENSION_CONFIGS="$(EXTENSION_CONFIG)" EXTRA_CMAKE_VARIABLES="$(DUCKDB_EXTRA_CMAKE_VARIABLES)"
 
+.PHONY: ci-build-id ci-configure ci-build-duckdb ci-build-extension
+# Identifies the build options, for cache keys.
+ci-build-id:
+	@printf '%s\n' '$(CI_CMAKE_FLAGS)'
+
+ci-configure:
+	mkdir -p "$(CI_BUILD_DIR)"
+	cd "$(DUCKDB_ROOT)" && python3 scripts/sync_out_of_tree_extensions.py --extension-configs "$(EXTENSION_CONFIG)" --output-dir "$(CI_BUILD_DIR)"
+	cmake $(CI_CMAKE_FLAGS) -S "$(DUCKDB_ROOT)" -B "$(CI_BUILD_DIR)"
+
+ci-build-duckdb: ci-configure
+	cmake --build "$(CI_BUILD_DIR)" --target shell
+
+ci-build-extension: ci-configure
+	cmake --build "$(CI_BUILD_DIR)" --target finance_loadable_extension
+
 # Run one statement against the built extension: make query SQL="SELECT fin_version()"
-query: debug
+query: $(TEST_BUILD)
 	@{ $(SQL_TEST_PREAMBLE); printf '%s\n' "$$SQL"; } | $(SQL_TEST_CLI)
 
 # Search checked-in documentation without a DuckDB build or a network connection.
 lookup:
 	@python3 scripts/lookup_function.py "$$Q"
 
-smoke: debug
+smoke: $(TEST_BUILD)
 	{ $(SQL_TEST_PREAMBLE); cat $(SMOKE_SQL); } | $(SQL_TEST_CLI)
 
-smoke-quiet: debug
+smoke-quiet: $(TEST_BUILD)
 	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" "$(SMOKE_SQL)" >/dev/null
 
 # Run the sqllogictest records (test/sql/*.test) through the CLI; the release
 # pipeline skips DuckDB's own unittest runner.
-sqllogictest: debug
+sqllogictest: $(TEST_BUILD)
 	python3 scripts/run_sqllogictest.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" $(SQLLOGIC_TESTS)
 
-gold: debug
+gold: $(TEST_BUILD)
 	{ $(SQL_TEST_PREAMBLE); cat $(GOLD_DATASET_SQL); printf "\n"; cat $(GOLD_TEST_SQL); } | $(SQL_TEST_CLI)
 
-gold-quiet: debug
+gold-quiet: $(TEST_BUILD)
 	{ cat $(GOLD_DATASET_SQL); printf "\n"; cat $(GOLD_TEST_SQL); } > "$(GOLD_TRACE_SQL)"
 	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" "$(GOLD_TRACE_SQL)" >/dev/null
 
 # Run every docs/function_examples.sql example against the built extension and
 # check the duckdb_functions() metadata (description, example, parameter names).
-function-examples: debug
+function-examples: $(TEST_BUILD)
 	python3 scripts/check_function_examples.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)"
 
 # Check that every documented default (`name := value`) is what the function uses when the argument is left out.
-check-function-defaults: debug
+check-function-defaults: $(TEST_BUILD)
 	python3 scripts/check_function_defaults.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)"
 
-perf: debug
+perf: $(TEST_BUILD)
 	{ cat $(GOLD_DATASET_SQL); printf "\n"; cat $(GOLD_TEST_SQL); } > "$(GOLD_TRACE_SQL)"
 	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" --profile-output "$(PERF_OUTPUT)" "$(GOLD_TRACE_SQL)"
 
@@ -72,11 +98,11 @@ benchmark: release
 
 # Run every SQL block of the README and the documentation pages.
 .PHONY: doc-examples
-doc-examples: debug
+doc-examples: $(TEST_BUILD)
 	python3 scripts/check_doc_examples.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)"
 
 .PHONY: covariance-example
-covariance-example: debug
+covariance-example: $(TEST_BUILD)
 	{ cat examples/pairwise_covariance.sql; printf "\n"; cat test/sql/covariance_workflow_tests.sql; } > "$(COVARIANCE_TRACE_SQL)"
 	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" "$(COVARIANCE_TRACE_SQL)" >/dev/null
 
@@ -120,7 +146,7 @@ check-sql-runner:
 	python3 -m unittest discover -s scripts -p 'test_*.py'
 
 .PHONY: check-aggregate-numerics
-check-aggregate-numerics: debug
+check-aggregate-numerics: $(TEST_BUILD)
 	python3 scripts/verify_aggregate_numerics.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)"
 
 check: check-yaml check-docs check-docs-site check-tests check-perf-tests check-function-surface check-function-metadata check-function-catalog check-function-examples check-function-usability check-release-metadata check-sql-runner test check-aggregate-numerics
