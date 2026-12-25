@@ -5660,3 +5660,186 @@ SELECT
   assert_true('wide cov matrix is psd', fin_matrix_is_psd(cov)),
   assert_eq('wide matrix with a negative direction is not psd', fin_matrix_is_psd(list_transform(cov, lambda row, i: list_transform(row, lambda x, j: CASE WHEN i = 60 AND j = 60 THEN -x ELSE x END))), false)
 FROM (SELECT fin_cov_matrix(d, asset, r).matrix AS cov FROM wide_panel);
+
+-- Ratio macros over sliding frames equal the grouped result over the frame rows.
+WITH grouped_frames AS (
+  SELECT t.i,
+    fin_cagr(r, 12) AS g0,
+    fin_annual_return(r) AS g1,
+    fin_geometric_return(r) AS g2,
+    fin_nav(r, 100) AS g3,
+    fin_log_nav(r) AS g4,
+    fin_gain_to_pain(r) AS g5,
+    fin_profit_factor(r) AS g6,
+    fin_payoff_ratio(r) AS g7,
+    fin_omega_ratio(r, 0.05) AS g8,
+    fin_information_ratio(r, b) AS g9,
+    fin_alpha(r, b, 0.02) AS g10,
+    fin_factor_alpha(r, b) AS g11,
+    fin_jensen_alpha(r, b) AS g12,
+    fin_treynor_ratio(r, b, 0.02) AS g13,
+    fin_up_capture(r, b) AS g14,
+    fin_down_capture(r, b) AS g15,
+    fin_stable_var(r) AS g16,
+    fin_stable_stddev(r, 0) AS g17,
+    fin_alpha_beta(r, b, 0.02) AS gs
+  FROM (SELECT i FROM gold_macro_window) t
+  JOIN gold_macro_window g ON g.i BETWEEN t.i - 7 AND t.i
+  GROUP BY t.i
+), window_frames AS (
+  SELECT i,
+    fin_cagr(r, 12) OVER w AS w0,
+    fin_annual_return(r) OVER w AS w1,
+    fin_geometric_return(r) OVER w AS w2,
+    fin_nav(r, 100) OVER w AS w3,
+    fin_log_nav(r) OVER w AS w4,
+    fin_gain_to_pain(r) OVER w AS w5,
+    fin_profit_factor(r) OVER w AS w6,
+    fin_payoff_ratio(r) OVER w AS w7,
+    fin_omega_ratio(r, 0.05) OVER w AS w8,
+    fin_information_ratio(r, b) OVER w AS w9,
+    fin_alpha(r, b, 0.02) OVER w AS w10,
+    fin_factor_alpha(r, b) OVER w AS w11,
+    fin_jensen_alpha(r, b) OVER w AS w12,
+    fin_treynor_ratio(r, b, 0.02) OVER w AS w13,
+    fin_up_capture(r, b) OVER w AS w14,
+    fin_down_capture(r, b) OVER w AS w15,
+    fin_stable_var(r) OVER w AS w16,
+    fin_stable_stddev(r, 0) OVER w AS w17,
+    fin_alpha_beta(r, b, 0.02) OVER w AS ws
+  FROM gold_macro_window
+  WINDOW w AS (ORDER BY i ROWS BETWEEN 7 PRECEDING AND CURRENT ROW)
+)
+SELECT
+  assert_eq('ratio macro windows match grouped frames', count(*) FILTER (WHERE gold_macro_window_bad(w0, g0)
+    OR gold_macro_window_bad(w1, g1)
+    OR gold_macro_window_bad(w2, g2)
+    OR gold_macro_window_bad(w3, g3)
+    OR gold_macro_window_bad(w4, g4)
+    OR gold_macro_window_bad(w5, g5)
+    OR gold_macro_window_bad(w6, g6)
+    OR gold_macro_window_bad(w7, g7)
+    OR gold_macro_window_bad(w8, g8)
+    OR gold_macro_window_bad(w9, g9)
+    OR gold_macro_window_bad(w10, g10)
+    OR gold_macro_window_bad(w11, g11)
+    OR gold_macro_window_bad(w12, g12)
+    OR gold_macro_window_bad(w13, g13)
+    OR gold_macro_window_bad(w14, g14)
+    OR gold_macro_window_bad(w15, g15)
+    OR gold_macro_window_bad(w16, g16)
+    OR gold_macro_window_bad(w17, g17)
+    OR gold_macro_window_bad(ws.alpha, gs.alpha) OR gold_macro_window_bad(ws.beta, gs.beta)), 0::BIGINT),
+  assert_eq('ratio macro window with inf is null', count(*) FILTER (WHERE i BETWEEN 17 AND 24 AND coalesce(w0, w3, w6, w9, w10, w14, w16) IS NOT NULL), 0::BIGINT),
+  assert_eq('ratio macro windows without inf are set', count(*) FILTER (WHERE i > 24 AND (w0 IS NULL OR w3 IS NULL OR w6 IS NULL OR w9 IS NULL OR w10 IS NULL OR w14 IS NULL OR w16 IS NULL)), 0::BIGINT)
+FROM window_frames JOIN grouped_frames USING (i);
+
+-- numpy reference values, with a NULL in each column and a NULL rate.
+SELECT
+  assert_near('alpha with NULL rows and rates', fin_alpha(r, b, rf, 12), -0.010000000000000002, 1e-12),
+  assert_near('alpha beta slope', (fin_alpha_beta(r, b)).beta, 1.75, 1e-12),
+  assert_near('information ratio complete pairs', fin_information_ratio(r, b, 1), 0.1986798535597565, 1e-12),
+  assert_near('up capture', fin_up_capture(r, b), 2.0, 1e-12),
+  assert_near('down capture', fin_down_capture(r, b), 1.5, 1e-12)
+FROM (VALUES (0.01, 0.01, 0.0), (0.03, 0.01, NULL), (-0.02, -0.01, 0.0), (-0.01, -0.01, 0.0), (NULL, 0.5, 0.0), (0.7, NULL, 0.0)) t(r, b, rf);
+
+SELECT
+  assert_eq('nav after a total loss', fin_nav(r, 100), 0.0),
+  assert_eq('log nav after a total loss', fin_log_nav(r), NULL),
+  assert_eq('cagr after a total loss', fin_cagr(r), -1.0),
+  assert_eq('running nav', list(nav), [1.5, 0.0, 0.0])
+FROM (SELECT i, r, fin_nav(r) OVER (ORDER BY i) AS nav FROM (VALUES (1, 0.5), (2, -1.0), (3, 0.25)) t(i, r) ORDER BY i);
+
+-- Aggregates that share a GROUP BY see every row of a long run of one group.
+CREATE TEMP TABLE long_group AS SELECT i, sin(i) / 50 + CASE WHEN i % 900 = 899 THEN 1 ELSE 0.0001 END AS r FROM range(5000) t(i);
+SELECT
+  assert_near('sortino next to other aggregates', g.sortino, u.sortino, 1e-12),
+  assert_eq('outlier count next to other aggregates', g.outliers, 5::BIGINT),
+  assert_near('sharpe next to other aggregates', g.sharpe, u.sharpe, 1e-12)
+FROM (SELECT fin_sortino(r) AS sortino, fin_outlier_count(r) AS outliers, fin_sharpe(r) AS sharpe, count(r) FROM long_group GROUP BY i < 0) g,
+     (SELECT (SELECT fin_sortino(r) FROM long_group) AS sortino, (SELECT fin_sharpe(r) FROM long_group) AS sharpe) u;
+
+-- Cross-sectional helpers against pandas groupby results; NULL and infinite values stay out of the group.
+CREATE TEMP TABLE cross_section AS SELECT * FROM (VALUES
+  (1, 'A', 'x', 1.0), (1, 'B', 'x', 2.0), (1, 'C', 'y', 2.0), (1, 'D', 'y', 7.0), (1, 'E', 'y', NULL), (1, 'F', 'y', 'inf'::DOUBLE),
+  (2, 'A', 'x', 5.0), (2, 'B', 'x', 5.0), (3, 'A', 'x', 4.0)) t(d, asset, sector, x);
+SELECT
+  assert_eq('cs demean', list(fin_cs_demean ORDER BY d, asset), [-2.0, -1.0, -1.0, 4.0, NULL, NULL, 0.0, 0.0, 0.0]),
+  assert_eq('cs demean by date and sector', list(sector_neutral ORDER BY d, asset), [-0.5, 0.5, -2.5, 2.5, NULL, NULL, 0.0, 0.0, 0.0]),
+  assert_near('cs zscore', max(z), 4 / sqrt(22.0 / 3), 1e-15),
+  assert_eq('cs zscore without dispersion', count(z), 4::BIGINT),
+  assert_eq('cs rank', list(pct ORDER BY d, asset), [0.25, 0.625, 0.625, 1.0, NULL, NULL, 0.75, 0.75, 1.0]),
+  assert_eq('cs winsorize', list(clipped ORDER BY d, asset), [1.75, 2.0, 2.0, 3.25, NULL, NULL, 5.0, 5.0, 4.0]),
+  assert_near('cs weight gross', sum(abs(w)) FILTER (WHERE d = 1), 2.0, 1e-15),
+  assert_eq('cs weight', list(w ORDER BY d, asset), [2 / 12.0, 4 / 12.0, 4 / 12.0, 14 / 12.0, NULL, NULL, 1.0, 1.0, 2.0])
+FROM (SELECT *, fin_cs_demean(x, d) AS fin_cs_demean, fin_cs_demean(x, (d, sector)) AS sector_neutral, fin_cs_zscore(x, d) AS z,
+        fin_cs_rank(x, d) AS pct, fin_cs_winsorize(x, d, 0.25, 0.75) AS clipped, fin_cs_weight(x, d, 2) AS w
+      FROM cross_section);
+SELECT assert_eq('cs weight of a zero signal', fin_cs_weight(x, 1), NULL) FROM (VALUES (0.0), (0.0)) t(x);
+
+-- Every summary field equals its own function.
+SELECT
+  assert_eq('performance observations', p.observations, n),
+  assert_near('performance sharpe', p.sharpe, sharpe, 1e-14),
+  assert_near('performance sortino', p.sortino, sortino, 1e-14),
+  assert_near('performance calmar', p.calmar, calmar, 1e-13),
+  assert_near('performance drawdown', p.max_drawdown, mdd, 1e-15),
+  assert_near('performance cvar', p.cvar_95, cvar, 1e-15),
+  assert_near('performance alpha', p.alpha, alpha, 1e-14),
+  assert_near('performance information ratio', p.information_ratio, ir, 1e-13),
+  assert_eq('performance without a benchmark', solo.beta, NULL),
+  assert_eq('performance without a benchmark keeps the rest', solo.cagr IS NOT NULL AND solo.alpha IS NULL AND solo.tracking_error IS NULL, true)
+FROM (SELECT fin_performance(r, i, b, 0.02, 12) AS p, fin_performance(r, i) AS solo, count(r) AS n, fin_sharpe(r, 0.02, 12) AS sharpe,
+        fin_sortino(r, 0.02, 12) AS sortino, fin_calmar(r, i, annualization := 12) AS calmar, fin_max_drawdown(r ORDER BY i) AS mdd,
+        fin_cvar(r) AS cvar, fin_alpha(r, b, 0.02, 12) AS alpha, fin_information_ratio(r, b, 12) AS ir
+      FROM (SELECT i, 0.03 * sin(i * 1.7) + 0.004 AS r, 0.02 * sin(i * 1.7 + 0.3) AS b FROM range(60) t(i)));
+SELECT assert_eq('performance of no rows', fin_performance(r, i).sharpe, NULL) FROM (SELECT 1 AS i, 0.1 AS r WHERE false);
+
+SELECT
+  assert_near('xirr agg matches list form', fin_xirr_agg(amount, d), fin_xirr([-100.0, 50.0, 60.0], [DATE '2026-01-01', DATE '2026-07-01', DATE '2027-01-01']), 1e-14),
+  assert_near('irr agg orders by period', fin_irr_agg(amount, d), fin_irr([-100.0, 50.0, 60.0]), 1e-14)
+FROM (VALUES (DATE '2027-01-01', 60.0), (DATE '2026-01-01', -100.0), (NULL, 5.0), (DATE '2026-03-01', NULL), (DATE '2026-07-01', 50.0)) t(d, amount);
+SELECT assert_eq('xirr agg without rows', fin_xirr_agg(amount, d), NULL), assert_eq('irr agg without rows', fin_irr_agg(amount, d), NULL)
+FROM (SELECT DATE '2026-01-01' AS d, 1.0 AS amount WHERE false);
+
+-- Backtest by hand. A is bought on day 1 (earning from day 2), B is short from day 2 (day 3) and leaves the table on day 4.
+CREATE TEMP TABLE backtest_weights AS SELECT * FROM (VALUES
+  (0, 'A', NULL, 0.5), (1, 'A', 1.0, 0.5), (2, 'A', 0.5, 0.10), (2, 'B', -0.5, 0.20), (3, 'A', 0.5, 0.02), (3, 'B', -0.5, -0.04),
+  (4, 'A', 0.5, NULL), (5, 'A', 0.5, 0.01)) t(d, asset, w, r);
+SELECT
+  assert_eq('backtest starts with the first position', list(d ORDER BY d), [2, 3, 4, 5]),
+  assert_true('backtest gross return', list_max(list_transform(list_zip(list(gross_return ORDER BY d), [0.10, 0.03, 0.0, 0.005]), lambda p: abs(p[1] - p[2]))) < 1e-15),
+  assert_eq('backtest turnover', list(turnover ORDER BY d), [0.5, 0.5, 0.0, 0.25]),
+  assert_true('backtest cost', list_max(list_transform(list_zip(list(cost ORDER BY d), [0.001, 0.001, 0.0, 0.0005]), lambda p: abs(p[1] - p[2]))) < 1e-15),
+  assert_near('backtest nav', last(nav ORDER BY d), 1.099 * 1.029 * 1.0045, 1e-14),
+  assert_eq('backtest exposures', list([long_exposure, short_exposure] ORDER BY d), [[1.0, 0.0], [0.5, -0.5], [0.5, -0.5], [0.5, 0.0]]),
+  assert_eq('backtest counts', list([positions, missing_returns] ORDER BY d), [[1, 0], [2, 0], [2, 2], [1, 0]])
+FROM fin_backtest('backtest_weights', 'd', 'asset', 'w', 'r', cost_bps := 10);
+SELECT
+  assert_near('backtest without lag', first(gross_return ORDER BY d), 0.5, 1e-15),
+  assert_eq('backtest without cost', max(cost), 0.0),
+  assert_eq('backtest of no positions', (SELECT count(*) FROM fin_backtest('(SELECT d, asset, 0.0 AS w, r FROM backtest_weights)', 'd', 'asset', 'w', 'r')), 0::BIGINT)
+FROM fin_backtest('backtest_weights', 'd', 'asset', 'w', 'r', 0, 0);
+
+-- Weights are matched by asset name, in any row order, and the contributions add up.
+SELECT
+  assert_eq('risk table assets', list(asset ORDER BY asset), ['A00', 'A03', 'A05', 'ZZZ']),
+  assert_near('risk table adds up', sum(component_vol), any_value(vol), 1e-14),
+  assert_near('risk table shares', sum(risk_share), 1.0, 1e-14),
+  assert_near('risk table standalone', max(volatility) FILTER (WHERE asset = 'A03'), any_value(a03), 1e-14),
+  assert_eq('risk table zero weight', max(component_vol) FILTER (WHERE asset = 'ZZZ'), 0.0)
+FROM fin_portfolio_risk_table('(FROM (VALUES (''A05'', 0.2), (''ZZZ'', 0), (''A00'', 0.5), (''A03'', -0.3)) t(asset, weight))', 'asset', 'weight',
+    '(SELECT d, asset AS id, r FROM wide_panel)', 'd', 'r', 12, returns_asset_col := 'id'),
+  (SELECT fin_volatility(p, 12) AS vol FROM (SELECT d, sum(r * CASE asset WHEN 'A05' THEN 0.2 WHEN 'A00' THEN 0.5 ELSE -0.3 END) AS p FROM wide_panel WHERE asset IN ('A00', 'A03', 'A05') GROUP BY d)),
+  (SELECT fin_volatility(r, 12) AS a03 FROM wide_panel WHERE asset = 'A03');
+SELECT assert_eq('omega ratio with a non-finite return and a NULL threshold', fin_omega_ratio(r, q), NULL)
+FROM (VALUES ('inf'::DOUBLE, NULL), (0.1, 0.0), (-0.05, 0.0)) t(r, q);
+SELECT
+  assert_eq('stable variance overflow', fin_stable_var(r), NULL),
+  assert_eq('stable stddev overflow', fin_stable_stddev(r), NULL),
+  assert_eq('information ratio overflow', fin_information_ratio(r, b), NULL),
+  assert_eq('stable variance of a constant', fin_stable_var(b), 0.0)
+FROM (VALUES (1e308, 0.1), (-1e308, 0.1), (0.0, 0.1)) t(r, b);
+SELECT assert_near('payoff ratio near the double limit', fin_payoff_ratio(r) / 2e153, 1.0, 1e-12)
+FROM (VALUES (1e308), (-1e155), (-1.0)) t(r);
+SELECT assert_eq('stable variance overflow of two values', fin_stable_var(r), NULL) FROM (VALUES (1.7e308), (-1.7e308)) t(r);

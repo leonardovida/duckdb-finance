@@ -222,3 +222,108 @@ Microstructure note: these helpers are designed for local validation and simple
 signal construction. For exchange-grade analysis, normalize timestamps, session
 filters, quote conditions, trade corrections, and venue-specific rules before
 calling the functions.
+
+## Playbook 7: From Signal To Net Performance
+
+Goal: turn prices into a sector-neutral momentum book, charge trading costs, and
+see where the risk sits. Every step is a table or a CTE, so you can filter, join
+or inspect it with plain SQL. The prices are synthetic, so ignore the result
+itself.
+
+```sql
+CREATE OR REPLACE TEMP TABLE prices AS
+SELECT DATE '2025-01-01' + d::INTEGER AS date, 'S' || a AS symbol,
+  CASE WHEN a < 4 THEN 'tech' ELSE 'energy' END AS sector,
+  100 * exp(0.0004 * d + 0.10 * sin(d / (12.0 + a) + a) + 0.01 * sin(d * (a + 2.3))) AS close
+FROM range(260) t(d), range(8) s(a);
+
+CREATE OR REPLACE TEMP TABLE book AS
+WITH features AS (
+  SELECT date, symbol, sector,
+    fin_simple_return(close, lag(close) OVER w) AS ret,
+    fin_simple_return(close, lag(close, 20) OVER w) AS momentum
+  FROM prices
+  WINDOW w AS (PARTITION BY symbol ORDER BY date)
+), scored AS (
+  SELECT *, fin_cs_zscore(momentum, (date, sector)) AS score FROM features
+)
+SELECT date, symbol, ret, fin_cs_weight(score, date) AS weight FROM scored;
+
+CREATE OR REPLACE TEMP TABLE pnl AS
+FROM fin_backtest('book', 'date', 'symbol', 'weight', 'ret', cost_bps := 5);
+
+-- One-line summary, then the same series by month and over a rolling window.
+SELECT unnest(fin_performance(net_return, date)) FROM pnl;
+
+SELECT date_trunc('month', date) AS month, fin_total_return(net_return) AS net, sum(cost) AS cost
+FROM pnl GROUP BY month ORDER BY month;
+
+SELECT date, nav, drawdown, fin_sharpe(net_return) OVER (ORDER BY date ROWS 62 PRECEDING) AS sharpe_63d
+FROM pnl ORDER BY date;
+
+-- Which names carry the risk of the latest book?
+FROM fin_portfolio_risk_table('(FROM book WHERE date = (SELECT max(date) FROM book))',
+  'symbol', 'weight', 'book', 'date', 'ret')
+ORDER BY abs(risk_share) DESC;
+```
+
+- `fin_backtest` applies each weight to the return one date later, so a signal
+  that uses today's close cannot earn today's return.
+- `fin_cs_*` functions contain their own window. DuckDB does not nest windows, so
+  give each step its own CTE, as `features`, `scored` and `book` do here.
+- Rebalance less often by carrying weights forward: compute them on rebalance
+  dates and use `last_value(weight IGNORE NULLS) OVER (PARTITION BY symbol ORDER BY date)`.
+
+Quant note: costs are a flat charge per unit traded, with no market impact,
+borrow fee or financing. Use point-in-time universes to avoid survivorship bias.
+
+## Playbook 8: Deal And Fund Returns
+
+Goal: report IRR and money multiples per deal and for the whole fund from one
+cash flow table.
+
+```sql
+CREATE OR REPLACE TEMP TABLE flows AS
+SELECT * FROM (VALUES
+  ('Alpha', DATE '2021-03-31', -40.0), ('Alpha', DATE '2023-06-30', 12.0), ('Alpha', DATE '2025-12-31', 85.0),
+  ('Beta',  DATE '2022-01-15', -25.0), ('Beta',  DATE '2022-09-30', -10.0), ('Beta',  DATE '2025-12-31', 31.0)
+) AS t(deal, flow_date, amount);
+
+SELECT coalesce(deal, 'Fund') AS deal,
+  -sum(amount) FILTER (WHERE amount < 0) AS invested,
+  sum(amount) FILTER (WHERE amount > 0) AS returned,
+  returned / invested AS multiple,
+  fin_xirr_agg(amount, flow_date) AS irr
+FROM flows
+GROUP BY ROLLUP (deal)
+ORDER BY grouping(flows.deal), irr DESC;
+```
+
+`ROLLUP` adds the fund line, whose IRR comes from the pooled cash flows. Add the
+current valuation as a final positive flow for deals that are still held.
+
+## Playbook 9: Portfolio Pages In An Application
+
+Goal: serve performance numbers for one account at a time, quickly.
+
+```sql
+CREATE OR REPLACE TEMP TABLE account_returns AS
+SELECT a AS account_id, DATE '2024-01-01' + d::INTEGER AS date,
+  0.0004 + 0.01 * sin(d * 1.3 + a) AS r, 0.0003 + 0.008 * sin(d * 1.3) AS benchmark_r
+FROM range(100) t(a), range(500) s(d)
+ORDER BY account_id, date;
+
+PREPARE account_summary AS
+SELECT unnest(fin_performance(r, date, benchmark_r))
+FROM account_returns WHERE account_id = $1 AND date >= $2;
+
+EXECUTE account_summary(42, DATE '2024-06-01');
+```
+
+- Store the table ordered by the column the page filters on. DuckDB skips row
+  groups that cannot match, so a page reads one account and leaves the rest.
+- Pass values as parameters of a prepared statement. It also keeps user input out
+  of the SQL text. Table and column names given to table functions such as
+  `fin_backtest` are SQL, so never build them from user input.
+- Load the extension once per process and keep the connection open.
+- Precompute daily results (`pnl` above) in a table and calculate ratios on read.

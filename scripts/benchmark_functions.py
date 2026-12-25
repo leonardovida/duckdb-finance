@@ -80,6 +80,10 @@ FROM range({rows}) z(i);
         "ordered_risk": "SELECT fin_rsi(px ORDER BY i) rsi, fin_ewma_vol(r ORDER BY i) ewma, fin_max_drawdown(r ORDER BY i) drawdown FROM observations",
         "cov_matrix_200_assets": "SELECT fin_cov_matrix(d,a,r).matrix[1][1] result FROM panel",
         "min_variance_200_assets": "SELECT fsum(weight*weight) result FROM fin_portfolio_optimize_table('(SELECT * FROM panel)','a','d','r','min_variance')",
+        "cs_zscore_rank": "SELECT fsum(z*k) result FROM (SELECT fin_cs_zscore(r,d) z, fin_cs_rank(r,d) k FROM panel)",
+        "backtest_200_assets": "SELECT last(nav ORDER BY d) result FROM fin_backtest('(SELECT d,a,r w,r FROM panel)','d','a','w','r',5)",
+        "performance": "SELECT fin_performance(r,i,w).sharpe result FROM observations",
+        "risk_table_200_assets": "SELECT fsum(component_vol) result FROM fin_portfolio_risk_table('(SELECT DISTINCT a, .005 w FROM panel)','a','w','(SELECT * FROM panel)','d','r')",
         "calendar": "SELECT sum(date_diff('day',d,fin_next_business_day(d,'weekday',1000))) result FROM calendar_dates",
         "curve_128_knots": "SELECT fsum(fin_curve_zero_rate(list_transform(range(1,129),lambda x: x/10.0),list_transform(range(1,129),lambda x: .03+.001*x),.1+(i%256)::DOUBLE*.05)) result FROM observations",
     }

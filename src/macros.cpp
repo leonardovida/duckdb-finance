@@ -184,6 +184,7 @@ static void RegisterMacro(ExtensionLoader &loader, const FinanceMacro &macro) {
 static const FinanceMacro FINANCE_MACROS[] = {
 #include "macros/returns_risk.inc"
 #include "macros/time_series.inc"
+#include "macros/workflows.inc"
 #include "macros/technical.inc"
 #include "macros/statistics_specs_portfolio.inc"
     {nullptr, nullptr}};
