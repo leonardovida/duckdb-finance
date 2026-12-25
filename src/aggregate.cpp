@@ -43,6 +43,7 @@ namespace {
 #include "aggregate/robust_statistics.inc"
 #include "aggregate/iv_range.inc"
 #include "aggregate/risk_metrics.inc"
+#include "aggregate/ratio_metrics.inc"
 #include "aggregate/helpers.inc"
 #include "aggregate/value_at_key.inc"
 #include "aggregate/statistics.inc"

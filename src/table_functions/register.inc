@@ -50,6 +50,11 @@ void RegisterFinanceTableFunctions(ExtensionLoader &loader) {
 	               EfficientFrontierBind, FrontierInit);
 	RegisterBindReplace(loader, "fin_portfolio_return_table", varchar_columns(5), PortfolioReturnTableBindReplace);
 	RegisterBindReplace(loader, "fin_portfolio_variance_table", varchar_columns(7), PortfolioVarianceTableBindReplace);
+	RegisterBindReplace(loader, "fin_portfolio_risk_table",
+	                    {varchar, varchar, varchar, varchar, varchar, varchar, number}, PortfolioRiskTableBindReplace,
+	                    {"returns_asset_col"});
+	RegisterBindReplace(loader, "fin_backtest", {varchar, varchar, varchar, varchar, varchar, number, bigint},
+	                    BacktestBindReplace);
 	RegisterBindReplace(loader, "fin_rebalance_trades", {varchar, varchar, varchar, number},
 	                    RebalanceTradesBindReplace, {"asset_col", "weight_col", "price_col"});
 
