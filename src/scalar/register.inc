@@ -69,6 +69,24 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	          KeyRateDurationsFunction);
 	AddScalar(loader, "fin_nelson_siegel", {number, number, number, number, number, number, number}, number,
 	          NelsonSiegelFunction);
+	AddScalar(loader, "fin_annuity_periods", {number, number, number, number, varchar}, number, AnnuityPeriodsFunction);
+	AddScalar(loader, "fin_annuity_rate", {number, number, number, number, varchar}, number, AnnuityRateFunction);
+	AddScalar(loader, "fin_annuity_present_value", {number, number, number, number, varchar}, number,
+	          AnnuityPresentValueFunction);
+	AddScalar(loader, "fin_loan_balance", {number, number, bigint, bigint, number}, number, LoanBalanceFunction);
+	AddScalar(loader, "fin_loan_schedule", {number, number, bigint, number}, LoanScheduleType(), LoanScheduleFunction);
+	AddScalar(loader, "fin_dcf", {numbers, number, number, number, number, boolean}, DCFType(), DCFFunction);
+	AddScalar(loader, "fin_wacc", {number, number, number, number, number}, number, WACCFunction);
+	AddScalar(loader, "fin_unlever_beta", {number, number, number}, number, LeverBetaFunction<false>);
+	AddScalar(loader, "fin_relever_beta", {number, number, number}, number, LeverBetaFunction<true>);
+	AddScalar(loader, "fin_diluted_shares", {number, number, numbers, numbers}, number, DilutedSharesFunction);
+	AddScalar(loader, "fin_accretion_dilution", {number, number, number, number, number}, AccretionType(),
+	          AccretionDilutionFunction);
+	AddScalar(loader, "fin_merton_credit", {number, number, number, number, number}, MertonType(),
+	          MertonCreditFunction);
+	AddScalar(loader, "fin_default_probability", {number, number, number}, number, DefaultProbabilityFunction);
+	AddScalar(loader, "fin_altman_z", {number, number, number, number, number, number, number, varchar}, number,
+	          AltmanZFunction);
 	ScalarFunctionSet npv(FinanceFunctionName("fin_npv"));
 	AddOverload(npv, {number, numbers}, number,
 	            [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::NPV); });

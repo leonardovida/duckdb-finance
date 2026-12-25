@@ -377,6 +377,99 @@ SELECT
               date_diff('day', DATE '-3999999-01-01', DATE '4000000-01-01')::DOUBLE / 365, 1e-9);
 
 -- Numerical helpers and scalar edge cases.
+-- Loan functions reconcile to the payment function and to a recursive balance.
+WITH loans AS (
+  SELECT i, 1000.0 + i * 37 AS principal, CASE WHEN i % 5 = 0 THEN 0.0 WHEN i % 5 = 1 THEN 1e-9 ELSE -0.002 + (i % 7) / 400.0 END AS rate,
+         1 + i % 48 AS periods, CASE WHEN i % 3 = 0 THEN 250.0 ELSE 0.0 END AS balloon
+  FROM range(150) t(i)
+), priced AS (
+  SELECT *, -fin_annuity_payment(rate, periods, principal, -balloon) AS payment, fin_loan_schedule(principal, rate, periods, balloon) AS s FROM loans
+), steps AS (
+  SELECT i, principal AS p0, rate, periods, balloon, payment, unnest(s) AS s FROM priced
+), walked AS (
+  SELECT *, lag((s).balance, 1, p0) OVER (PARTITION BY i ORDER BY (s).period) AS opening FROM steps
+)
+SELECT
+  assert_true('loan schedule payment', bool_and(abs((s).payment - payment) < 1e-8)),
+  assert_true('loan schedule interest', bool_and(abs((s).interest - opening * rate) < 1e-9)),
+  assert_true('loan schedule balance', bool_and(abs(opening + (s).interest - (s).payment - (s).balance) < 1e-8 AND abs(opening - (s).principal - (s).balance) < 1e-9)),
+  assert_true('loan schedule final balance', bool_and((s).period < periods OR (s).balance = balloon)),
+  assert_true('loan balance matches schedule', bool_and((s).balance = fin_loan_balance(p0, rate, periods, (s).period, balloon)))
+FROM walked;
+SELECT
+  assert_near('loan balance start', fin_loan_balance(300000, 0.005, 360, 0), 300000, 1e-12),
+  assert_eq('loan balance period range', fin_loan_balance(300000, 0.005, 360, 361), NULL),
+  assert_eq('loan balance negative period', fin_loan_balance(300000, 0.005, 360, -1), NULL),
+  assert_eq('loan schedule without periods', fin_loan_schedule(1000, 0.01, 0), NULL),
+  assert_eq('loan schedule too long', fin_loan_schedule(1000, 0.01, 100001), NULL),
+  assert_eq('loan schedule null', fin_loan_schedule(1000, NULL, 12), NULL),
+  assert_eq('loan schedule rate', fin_loan_schedule(1000, -1, 12), NULL);
+
+-- Spreadsheet NPER, RATE and PV invert the payment.
+SELECT
+  assert_true('annuity periods round trip', bool_and(coalesce(abs(fin_annuity_periods(r, fin_annuity_payment(r, n, 1000, -200, w), 1000, -200, w) - n) < 1e-6, false))),
+  assert_true('annuity rate round trip', bool_and(coalesce(abs(fin_annuity_rate(n, fin_annuity_payment(r, n, 1000, -200, w), 1000, -200, w) - r) < 1e-10, false))),
+  assert_true('annuity present value round trip', bool_and(coalesce(abs(fin_annuity_present_value(r, n, fin_annuity_payment(r, n, 1000, -200, w), -200, w) - 1000) < 1e-8, false)))
+FROM (VALUES (0.0), (1e-10), (1e-6), (0.004), (0.02), (-0.003)) rates(r), (VALUES (2), (12), (120)) terms(n), (VALUES ('end'), ('begin')) timing(w);
+SELECT
+  assert_near('annuity rate spreadsheet', fin_annuity_rate(48, -200, 8000), 0.007701472488201, 1e-12),
+  assert_eq('annuity periods never repaid', fin_annuity_periods(0.01, -5, 1000), NULL),
+  assert_eq('annuity periods no payment', fin_annuity_periods(0, 0, 1000), NULL),
+  assert_eq('annuity rate no solution', fin_annuity_rate(12, 10, 1000), NULL),
+  assert_eq('annuity present value rate', fin_annuity_present_value(-1, 12, -10), NULL);
+
+-- Company valuation and deals.
+SELECT
+  assert_near('dcf par', (fin_dcf([10, 10, 110], 0.1)).enterprise_value, 100, 1e-11),
+  assert_near('dcf perpetuity', (fin_dcf([10], 0.1, terminal_growth := 0.02)).enterprise_value, 10 / (0.1 - 0.02), 1e-11),
+  assert_near('dcf mid-year perpetuity', (fin_dcf([10], 0.1, terminal_growth := 0.02, mid_year := true)).enterprise_value, 10 / (0.1 - 0.02) * sqrt(1.1), 1e-11),
+  assert_near('dcf mid-year exit value', (fin_dcf([10], 0.1, terminal_value := 220, mid_year := true)).pv_terminal_value, 200, 1e-11),
+  assert_near('dcf equity value', (fin_dcf([10, 10, 110], 0.1, net_debt := 30)).equity_value, 70, 1e-11),
+  assert_eq('dcf growth above rate', fin_dcf([10], 0.02, terminal_growth := 0.02), NULL),
+  assert_eq('dcf null flow', fin_dcf([10, NULL], 0.1), NULL),
+  assert_eq('dcf empty', fin_dcf([], 0.1), NULL),
+  assert_eq('dcf null net debt', fin_dcf([10], 0.1, net_debt := NULL), NULL),
+  assert_eq('dcf null growth means none', fin_dcf([10], 0.1, terminal_growth := NULL), fin_dcf([10], 0.1)),
+  assert_near('wacc', fin_wacc(700, 300, 0.10, 0.06, 0.25), 0.0835, 1e-15),
+  assert_eq('wacc empty', fin_wacc(0, 0, 0.10, 0.06), NULL),
+  assert_near('unlever beta', fin_unlever_beta(1.3, 0.5, 0.25), 1.3 / 1.375, 1e-15),
+  assert_near('relever beta', fin_relever_beta(fin_unlever_beta(1.3, 0.5, 0.25), 0.5, 0.25), 1.3, 1e-15),
+  assert_eq('relever beta negative ratio', fin_relever_beta(1, -0.5), NULL),
+  assert_near('diluted shares', fin_diluted_shares(100, 40, [5, 3, 2], [20, 45, 0]), 104.5, 1e-12),
+  assert_near('diluted shares none', fin_diluted_shares(100, 40, [], []), 100, 1e-12),
+  assert_eq('diluted shares lengths', fin_diluted_shares(100, 40, [5], []), NULL),
+  assert_near('accretion', (fin_accretion_dilution(500, 200, 80, 40, 15)).accretion, 595 / 240.0 - 2.5, 1e-14),
+  assert_near('accretion breakeven', (fin_accretion_dilution(500, 200, 80, 40, (fin_accretion_dilution(500, 200, 80, 40)).breakeven_adjustment)).accretion, 0, 1e-14),
+  assert_near('accretion of a loss maker', (fin_accretion_dilution(-10, 10, 5, 0)).accretion_pct, 0.5, 1e-14),
+  assert_eq('accretion without income', fin_accretion_dilution(0, 10, 5, 0), NULL);
+
+-- Credit. Hull's Merton example: equity 3, equity volatility 80%, debt 10 due in one year, rate 5%.
+SELECT
+  assert_near('merton asset value', (m).asset_value, 12.40, 0.005),
+  assert_near('merton asset vol', (m).asset_vol, 0.2123, 0.00005),
+  assert_near('merton default probability', (m).default_probability, 0.127, 0.0005)
+FROM (SELECT fin_merton_credit(3, 0.8, 10, 0.05) AS m);
+WITH firms AS (
+  SELECT e, v, t, fin_merton_credit(e, v, 100, 0.03, t) AS m
+  FROM (VALUES (1.0), (25.0), (100.0), (5000.0)) a(e), (VALUES (0.1), (0.4), (1.2), (4.0)) b(v), (VALUES (0.25), (1.0), (10.0)) c(t)
+)
+SELECT
+  assert_true('merton equity is a call', bool_and(coalesce(abs(fin_bsm_price('call', (m).asset_value, 100, t, 0.03, (m).asset_vol) - e) < 1e-9 * (e + 100), false))),
+  assert_true('merton equity vol', bool_and(coalesce(abs(fin_bsm_delta('call', (m).asset_value, 100, t, 0.03, (m).asset_vol) * (m).asset_value * (m).asset_vol / e - v) < 1e-9, false))),
+  assert_true('merton probability', bool_and(coalesce(abs((m).default_probability - fin_norm_cdf(-(m).distance_to_default)) < 1e-15, false))),
+  assert_true('merton spread', bool_and(coalesce(abs(exp(-(0.03 + (m).credit_spread) * t) * 100 - ((m).asset_value - e)) < 1e-8 * (e + 100), false)))
+FROM firms;
+SELECT
+  assert_eq('merton no equity', fin_merton_credit(0, 0.5, 10, 0.05), NULL),
+  assert_eq('merton no debt', fin_merton_credit(10, 0.5, 0, 0.05), NULL),
+  assert_near('default probability', fin_default_probability(0.012, 5), 1 - exp(-0.1), 1e-15),
+  assert_eq('default probability full recovery', fin_default_probability(0.012, 5, 1), NULL),
+  assert_eq('default probability negative spread', fin_default_probability(-0.012, 5), NULL),
+  assert_near('altman public', fin_altman_z(120, 300, 150, 900, 1100, 1000, 550), 0.144 + 0.42 + 0.495 + 0.6 * 900 / 550 + 0.999 * 1.1, 1e-14),
+  assert_near('altman private', fin_altman_z(100, 100, 100, 100, 100, 100, 100, 'private'), 0.717 + 0.847 + 3.107 + 0.42 + 0.998, 1e-14),
+  assert_near('altman non-manufacturing', fin_altman_z(100, 100, 100, 100, 100, 100, 100, 'non-manufacturing'), 6.56 + 3.26 + 6.72 + 1.05, 1e-14),
+  assert_eq('altman no assets', fin_altman_z(1, 1, 1, 1, 1, 0, 1), NULL);
+
 -- Performance changes preserve explicit cashflow and distribution references.
 WITH cases AS (
   SELECT .01 + (i % 5)::DOUBLE / 100 AS coupon,

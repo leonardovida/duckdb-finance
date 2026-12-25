@@ -137,6 +137,61 @@ FROM spreads;
 Inputs are caller-owned. The extension does not fetch curves or infer day-count
 rules unless the function explicitly accepts that convention.
 
+## Loans, Valuation, And Credit
+
+Expand a loan book into its payments and add them up by month. `rate` is the
+rate per payment period:
+
+```sql
+WITH loans(loan, principal, annual_rate, months) AS (
+  VALUES ('A', 250000.0, 0.060, 36), ('B', 90000.0, 0.075, 24)
+), payments AS (
+  SELECT loan, unnest(fin_loan_schedule(principal, annual_rate / 12, months)) AS p
+  FROM loans
+)
+SELECT (p).period AS month, round(sum((p).interest), 2) AS interest,
+       round(sum((p).principal), 2) AS principal, round(sum((p).balance), 2) AS balance
+FROM payments
+GROUP BY month
+ORDER BY month
+LIMIT 12;
+```
+
+Value a company from its peers' leverage to a price per share. Each step feeds
+the next one:
+
+```sql
+WITH peers(equity_beta, debt_to_equity) AS (
+  VALUES (1.25, 0.40), (1.10, 0.25), (1.45, 0.70)
+), capital AS (
+  SELECT 0.04 + 0.05 * fin_relever_beta(median(fin_unlever_beta(equity_beta, debt_to_equity, 0.25)), 0.35, 0.25)
+           AS cost_of_equity
+  FROM peers
+), valued AS (
+  SELECT fin_wacc(1 / 1.35, 0.35 / 1.35, cost_of_equity, 0.06, 0.25) AS wacc,
+         fin_dcf([100, 110, 120, 128, 135], wacc, terminal_growth := 0.025, net_debt := 400, mid_year := true) AS dcf
+  FROM capital
+)
+SELECT round(wacc, 4) AS wacc, round((dcf).enterprise_value, 1) AS enterprise_value,
+       round((dcf).pv_terminal_value / (dcf).enterprise_value, 3) AS terminal_share,
+       round((dcf).equity_value / fin_diluted_shares(100, 15, [5, 3], [8, 20]), 2) AS value_per_share
+FROM valued;
+```
+
+Compare the default risk that equity prices imply with the one in the credit
+spread:
+
+```sql
+WITH firms(firm, equity_value, equity_vol, debt, spread) AS (
+  VALUES ('Alpha', 40.0, 0.30, 60.0, 0.0120), ('Beta', 12.0, 0.65, 80.0, 0.0480)
+)
+SELECT firm,
+       round((fin_merton_credit(equity_value, equity_vol, debt, 0.04, 5)).distance_to_default, 2) AS distance_to_default,
+       round((fin_merton_credit(equity_value, equity_vol, debt, 0.04, 5)).default_probability, 4) AS merton_probability,
+       round(fin_default_probability(spread, 5), 4) AS spread_probability
+FROM firms;
+```
+
 ## Portfolio Construction
 
 Use list and matrix helpers for small portfolio calculations:

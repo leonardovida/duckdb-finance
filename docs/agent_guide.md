@@ -20,7 +20,7 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 392 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 406 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.
@@ -197,6 +197,9 @@ the result.
 | Bonds with settlement and maturity dates | `fin_bond_price_dates`, `fin_bond_ytm_dates`, `fin_bond_analytics`, `fin_bond_cashflows` |
 | Bonds with a maturity in years, rounded to whole coupon periods | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity`, `fin_dv01` |
 | Bonds on a zero curve | `fin_bond_price_curve`, `fin_z_spread`, `fin_key_rate_durations` |
+| Loans | `fin_annuity_payment`, `fin_annuity_rate`, `fin_annuity_periods`, `fin_loan_balance`, `fin_loan_schedule` |
+| Company valuation and deals | `fin_dcf`, `fin_wacc`, `fin_unlever_beta`, `fin_relever_beta`, `fin_diluted_shares`, `fin_accretion_dilution` |
+| Credit | `fin_merton_credit`, `fin_default_probability`, `fin_altman_z` |
 | Curve | `fin_bootstrap_curve`, `fin_interpolate_curve`, `fin_curve_zero_rate`, `fin_curve_discount_factor`, `fin_nelson_siegel` |
 | Day counts and calendars | `fin_yearfrac`, `fin_is_business_day`, `fin_next_business_day`, `fin_prev_business_day`, `fin_business_days_between`, `fin_calendar` |
 | Portfolio math on lists | `fin_portfolio_return`, `fin_portfolio_vol`, `fin_portfolio_sharpe` |
