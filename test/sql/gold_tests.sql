@@ -6492,3 +6492,194 @@ SELECT assert_eq('portfolio return missing count', missing_count, 2::BIGINT), as
 FROM fin_portfolio_return_table('(FROM (VALUES (''A'', 0.5, 0.01), (''B'', 0.25, NULL), (''C'', NULL, 0.01), (''D'', 0.0, NULL)) t(asset, w, r))', 'asset', 'w', 'r');
 SELECT assert_near('optimizer table skips NULL dates', max(weight) FILTER (WHERE asset = 'A'), 0.5, 1e-9)
 FROM fin_portfolio_optimize_table('(FROM (VALUES (1, ''A'', 0.03), (2, ''A'', -0.01), (3, ''A'', 0.03), (4, ''A'', -0.01), (1, ''B'', 0.03), (2, ''B'', 0.03), (3, ''B'', -0.01), (4, ''B'', -0.01), (NULL, ''A'', 0.5)) t(d, a, r))', 'a', 'd', 'r', 'max_sharpe');
+
+-- Inference and performance statistics against scipy, statsmodels and the published formulas.
+CREATE OR REPLACE TEMP TABLE inference_series AS
+SELECT *, 1.5 * w + 0.02 + 0.003 * sin(i * i * 1.3e0) AS y
+FROM (SELECT *, sum(r) OVER (ORDER BY i) AS w
+  FROM (SELECT i, 0.0005 + 0.01 * sin(i * i * 0.7e0) AS r, 0.0003 + 0.008 * sin(i * i * 0.7e0 + 0.5) AS b FROM range(120) t(i)));
+SELECT
+  assert_near('probabilistic sharpe', fin_probabilistic_sharpe(r), 0.9238003474840829, 1e-9),
+  assert_near('probabilistic sharpe benchmark', fin_probabilistic_sharpe(r, 1.0, 0.02), 0.7332498619657859, 1e-9),
+  assert_near('deflated sharpe', fin_deflated_sharpe(r, 20, 0.5), 0.7834055359816887, 1e-9),
+  assert_near('deflated sharpe one trial', fin_deflated_sharpe(r, 1, 0.5), 0.9238003474840829, 1e-9),
+  assert_near('min track record', fin_min_track_record(r), 158.20152006617664, 1e-7),
+  assert_eq('min track record below benchmark', fin_min_track_record(r, 50.0), NULL),
+  assert_near('m2', fin_m2(r, b, 0.02), 0.19053545558461157, 1e-10),
+  assert_near('downside beta', fin_downside_beta(r, b), 1.3684953691442567, 1e-10),
+  assert_near('upside beta', fin_upside_beta(r, b), 1.2563075052466088, 1e-10),
+  assert_near('martin ratio', fin_martin_ratio(r, i, 0.02), 12.82020034698766, 1e-8),
+  assert_near('calmar series', fin_calmar(r, i), 5.289783341767479, 1e-8),
+  assert_near('recovery factor series', fin_recovery_factor(r, i), 2.376752760509081, 1e-8),
+  assert_near('hill tail index', fin_hill_tail_index(r, 0.1), 20.8301722971493, 1e-7),
+  assert_eq('hill needs two tail rows', fin_hill_tail_index(r, 0.01), NULL),
+  assert_near('durbin watson', fin_durbin_watson(r, i), 2.0952550643163703, 1e-10)
+FROM inference_series;
+SELECT
+  assert_near('jarque bera stat', jb.stat, 8.422530804056283, 1e-8),
+  assert_near('jarque bera pvalue', jb.pvalue, 0.014827593594785648, 1e-10),
+  assert_near('jarque bera skewness', jb.skewness, -0.10995559300247372, 1e-10),
+  assert_near('jarque bera kurtosis', jb.kurtosis, 1.7208810723466117, 1e-10),
+  assert_near('kupiec stat', k.stat, 12.290565851725706, 1e-8),
+  assert_near('kupiec pvalue', k.pvalue, 0.0004552536877655186, 1e-11),
+  assert_eq('kupiec counts', [k.exceptions, k.observations], [16.0::DOUBLE, 120.0::DOUBLE]),
+  assert_near('kupiec expected', k.expected, 6.0, 1e-12),
+  assert_near('christoffersen stat', c.stat, 12.489913703600308, 1e-8),
+  assert_near('christoffersen pvalue', c.pvalue, 0.0019402142928016295, 1e-10),
+  assert_near('christoffersen independence', c.independence_stat, 0.014442979603188633, 1e-9),
+  assert_near('christoffersen independence pvalue', c.independence_pvalue, 0.904341393757726, 1e-8),
+  assert_eq('christoffersen exceptions', c.exceptions, 16.0::DOUBLE),
+  assert_near('kpss level', kc.stat, 0.7697163801943124, 1e-9),
+  assert_near('kpss level pvalue floor', kc.pvalue, 0.01, 1e-12),
+  assert_eq('kpss default lags', kc.lags, 13.0::DOUBLE),
+  assert_near('kpss trend', kt.stat, 0.16555096017967796, 1e-9),
+  assert_near('kpss trend pvalue', kt.pvalue, 0.03370753318360169, 1e-9),
+  assert_near('kpss fixed lags', k3.stat, 2.3155153147608334, 1e-8),
+  assert_near('arch lm stat', a.stat, 4.048524658377904, 1e-8),
+  assert_near('arch lm pvalue', a.pvalue, 0.542450969256492, 1e-9),
+  assert_near('variance ratio 2', v2.ratio, 0.9351756750626943, 1e-10),
+  assert_near('variance ratio 2 stat', v2.stat, -0.7148696109715135, 1e-9),
+  assert_near('variance ratio 5', v5.ratio, 0.9329628608616893, 1e-10),
+  assert_near('variance ratio 5 stat', v5.stat, -0.34476362580304404, 1e-9),
+  assert_near('variance ratio 5 pvalue', v5.pvalue, 0.730272080737701, 1e-9),
+  assert_near('cointegration stat', co.stat, -8.594072217085762, 1e-7),
+  assert_near('cointegration pvalue', co.pvalue, 9.463763309822233e-13, 1e-17),
+  assert_near('cointegration hedge ratio', co.hedge_ratio, 1.4987546669533038, 1e-10),
+  assert_near('cointegration intercept', co.intercept, 0.020165345010801, 1e-10),
+  assert_near('cointegration half life', co.half_life, 0.2885235192671887, 1e-8),
+  assert_near('cointegration two lags', co2.stat, -6.497102918722462, 1e-7),
+  assert_near('cointegration two lags pvalue', co2.pvalue, 1.2778791850278153e-07, 1e-12)
+FROM (SELECT fin_jarque_bera(r) AS jb, fin_kupiec_test(r, 0.0085, 0.95) AS k, fin_christoffersen_test(r, 0.0085, i) AS c,
+    fin_kpss(w, i) AS kc, fin_kpss(w, i, 'ct') AS kt, fin_kpss(w, i, lags := 3) AS k3, fin_arch_lm(r, i) AS a,
+    fin_variance_ratio(r, i) AS v2, fin_variance_ratio(r, i, 5) AS v5,
+    fin_cointegration(y, w, i) AS co, fin_cointegration(b, r, i, 2) AS co2
+  FROM inference_series);
+SELECT
+  assert_near('t test of a large sample', t.stat, 2.6836181738262175, 1e-9),
+  assert_near('t test of a large sample pvalue', t.pvalue, 0.007323036876051545, 1e-11)
+FROM (SELECT fin_ttest_1samp(i % 7, 2.9) AS t FROM range(3000) t(i));
+
+-- NULL rows are skipped, non-finite rows and degenerate samples give NULL.
+SELECT
+  assert_near('jarque bera skips nulls', (fin_jarque_bera(CASE WHEN i < 120 THEN x END)).stat, 8.422530804056283, 1e-8),
+  assert_near('kpss skips nulls', (fin_kpss(CASE WHEN i < 120 THEN w END, i)).stat, 0.7697163801943124, 1e-9)
+FROM (SELECT i, r AS x, w FROM inference_series UNION ALL SELECT i, NULL, NULL FROM range(120, 130) t(i));
+SELECT
+  assert_eq('jarque bera nan', fin_jarque_bera(x) IS NULL, true),
+  assert_eq('hill nan', fin_hill_tail_index(x, 0.5), NULL),
+  assert_eq('kupiec nan', fin_kupiec_test(x, 0.1) IS NULL, true),
+  assert_eq('christoffersen nan', fin_christoffersen_test(x, 0.1, i) IS NULL, true),
+  assert_eq('probabilistic sharpe nan', fin_probabilistic_sharpe(x), NULL),
+  assert_eq('m2 nan', fin_m2(x, i), NULL),
+  assert_eq('martin nan', fin_martin_ratio(x, i), NULL),
+  assert_eq('downside beta nan', fin_downside_beta(x, -i), NULL),
+  assert_eq('kpss nan', fin_kpss(x, i) IS NULL, true),
+  assert_eq('arch lm nan', fin_arch_lm(x, i, 1) IS NULL, true),
+  assert_eq('variance ratio nan', fin_variance_ratio(x, i) IS NULL, true),
+  assert_eq('cointegration nan', fin_cointegration(x, i, i, 0) IS NULL, true),
+  assert_eq('durbin watson nan', fin_durbin_watson(x, i), NULL)
+FROM (SELECT i, CASE WHEN i = 5 THEN 'nan'::DOUBLE ELSE sin(i) END AS x FROM range(20) t(i));
+SELECT
+  assert_eq('jarque bera constant', fin_jarque_bera(1.0) IS NULL, true),
+  assert_eq('probabilistic sharpe constant', fin_probabilistic_sharpe(0.0), NULL),
+  assert_eq('kpss constant', fin_kpss(1.0, i) IS NULL, true),
+  assert_eq('arch lm constant', fin_arch_lm(1.0, i, 1) IS NULL, true),
+  assert_eq('variance ratio constant', fin_variance_ratio(1.0, i) IS NULL, true),
+  assert_eq('cointegration exact relation', fin_cointegration(2.0 * sin(i) + 1, sin(i), i) IS NULL, true),
+  assert_eq('durbin watson zero residuals', fin_durbin_watson(0.0, i), NULL),
+  assert_near('kupiec without exceptions', (fin_kupiec_test(0.01, 0.02, 0.95)).stat, -40 * ln(0.95), 1e-10)
+FROM range(20) t(i);
+
+-- Macros over sliding frames equal the grouped result over the frame rows.
+CREATE OR REPLACE TEMP MACRO inference_frame_bad(win, grp) AS
+  CASE WHEN win IS NULL AND grp IS NULL THEN false WHEN win IS NULL OR grp IS NULL THEN true
+  ELSE abs(win - grp) > 1e-7 * greatest(1, abs(grp)) END;
+WITH grouped_frames AS (
+  SELECT t.i,
+    fin_calmar(r, g.i) AS g0, fin_recovery_factor(r, g.i) AS g1, fin_martin_ratio(r, g.i, 0.02) AS g2, fin_mad(r) AS g3,
+    fin_tail_ratio(r) AS g4, fin_zscore_last(r, g.i) AS g5, fin_m2(r, b, 0.02) AS g6, fin_downside_beta(r, b) AS g7,
+    fin_upside_beta(r, b) AS g8, fin_probabilistic_sharpe(r) AS g9, fin_deflated_sharpe(r, 10, 0.4) AS g10,
+    fin_durbin_watson(r, g.i) AS g11, fin_hill_tail_index(r, 0.3) AS g12,
+    fin_ttest_1samp(r, 0.001) AS s0, fin_ttest_2samp(r, b) AS s1, fin_welch_ttest(r, b) AS s2, fin_ztest_mean(r, 0) AS s3,
+    fin_kupiec_test(r, 0.01) AS s4, fin_christoffersen_test(r, 0.01, g.i) AS s5, fin_jarque_bera(r) AS s6,
+    fin_kpss(r, g.i) AS s7, fin_variance_ratio(r, g.i) AS s8, fin_arch_lm(r, g.i, 1) AS s9,
+    fin_cointegration(r, b, g.i, 0) AS s10, fin_linear_trend(r, b) AS s11
+  FROM (SELECT i FROM gold_macro_window) t
+  JOIN gold_macro_window g ON g.i BETWEEN t.i - 9 AND t.i
+  GROUP BY t.i
+), window_frames AS (
+  SELECT i,
+    fin_calmar(r, i) OVER w AS w0, fin_recovery_factor(r, i) OVER w AS w1, fin_martin_ratio(r, i, 0.02) OVER w AS w2, fin_mad(r) OVER w AS w3,
+    fin_tail_ratio(r) OVER w AS w4, fin_zscore_last(r, i) OVER w AS w5, fin_m2(r, b, 0.02) OVER w AS w6, fin_downside_beta(r, b) OVER w AS w7,
+    fin_upside_beta(r, b) OVER w AS w8, fin_probabilistic_sharpe(r) OVER w AS w9, fin_deflated_sharpe(r, 10, 0.4) OVER w AS w10,
+    fin_durbin_watson(r, i) OVER w AS w11, fin_hill_tail_index(r, 0.3) OVER w AS w12,
+    fin_ttest_1samp(r, 0.001) OVER w AS v0, fin_ttest_2samp(r, b) OVER w AS v1, fin_welch_ttest(r, b) OVER w AS v2, fin_ztest_mean(r, 0) OVER w AS v3,
+    fin_kupiec_test(r, 0.01) OVER w AS v4, fin_christoffersen_test(r, 0.01, i) OVER w AS v5, fin_jarque_bera(r) OVER w AS v6,
+    fin_kpss(r, i) OVER w AS v7, fin_variance_ratio(r, i) OVER w AS v8, fin_arch_lm(r, i, 1) OVER w AS v9,
+    fin_cointegration(r, b, i, 0) OVER w AS v10, fin_linear_trend(r, b) OVER w AS v11
+  FROM gold_macro_window
+  WINDOW w AS (ORDER BY i ROWS BETWEEN 9 PRECEDING AND CURRENT ROW)
+)
+SELECT
+  assert_eq('drawdown and order statistic windows', count(*) FILTER (WHERE inference_frame_bad(w0, g0) OR inference_frame_bad(w1, g1)
+    OR inference_frame_bad(w2, g2) OR inference_frame_bad(w3, g3) OR inference_frame_bad(w4, g4) OR inference_frame_bad(w5, g5)
+    OR inference_frame_bad(w11, g11) OR inference_frame_bad(w12, g12)), 0::BIGINT),
+  assert_eq('sharpe and beta windows', count(*) FILTER (WHERE inference_frame_bad(w6, g6) OR inference_frame_bad(w7, g7)
+    OR inference_frame_bad(w8, g8) OR inference_frame_bad(w9, g9) OR inference_frame_bad(w10, g10)), 0::BIGINT),
+  assert_eq('test statistic windows', count(*) FILTER (WHERE inference_frame_bad(v0.pvalue, s0.pvalue) OR inference_frame_bad(v1.pvalue, s1.pvalue)
+    OR inference_frame_bad(v2.pvalue, s2.pvalue) OR inference_frame_bad(v3.pvalue, s3.pvalue) OR inference_frame_bad(v4.pvalue, s4.pvalue)
+    OR inference_frame_bad(v5.pvalue, s5.pvalue) OR inference_frame_bad(v6.pvalue, s6.pvalue) OR inference_frame_bad(v7.pvalue, s7.pvalue)
+    OR inference_frame_bad(v8.pvalue, s8.pvalue) OR inference_frame_bad(v9.pvalue, s9.pvalue) OR inference_frame_bad(v10.pvalue, s10.pvalue)
+    OR inference_frame_bad(v11.stderr, s11.stderr)), 0::BIGINT),
+  assert_eq('windows have values', count(*) FILTER (WHERE i > 30 AND (w3 IS NULL OR w5 IS NULL OR w9 IS NULL OR v0 IS NULL OR v6 IS NULL OR v11 IS NULL)), 0::BIGINT)
+FROM window_frames JOIN grouped_frames USING (i);
+
+-- Brinson-Fachler attribution.
+SELECT
+  assert_near('brinson allocation', a.allocation, 0.003, 1e-15),
+  assert_near('brinson selection', a.selection, -0.002, 1e-15),
+  assert_near('brinson interaction', a.interaction, 0.003, 1e-15),
+  assert_near('brinson active return', a.active_return, 0.004, 1e-15)
+FROM (SELECT fin_brinson(wp, wb, rp, rb) AS a FROM (VALUES (0.5, 0.4, 0.05, 0.04), (0.2, 0.3, -0.01, 0.01), (0.3, 0.3, 0.02, 0.02)) t(wp, wb, rp, rb));
+SELECT
+  assert_near('brinson segment not held', a.active_return, 0.01, 1e-15),
+  assert_near('brinson effects add up', a.allocation + a.selection + a.interaction, a.active_return, 1e-15)
+FROM (SELECT fin_brinson(wp, wb, rp, rb) AS a FROM (VALUES (1.0, 0.5, 0.03, 0.03), (NULL, 0.5, NULL, 0.01)) t(wp, wb, rp, rb));
+SELECT assert_eq('brinson missing benchmark return', fin_brinson(1.0, 1.0, 0.01, NULL::DOUBLE) IS NULL, true);
+
+-- Covariance transforms and portfolio analytics.
+SELECT
+  assert_near('cov to corr', fin_cov_to_corr(s)[1][2], 0.1, 1e-14),
+  assert_eq('cov to corr diagonal', fin_cov_to_corr(s)[3][3], 1.0::DOUBLE),
+  assert_near('corr to cov round trip', fin_corr_to_cov(fin_cov_to_corr(s), [0.2, 0.3, 0.1])[2][3], 0.01, 1e-15),
+  assert_near('shrink diagonal', fin_shrink_cov(s, 0.2)[1][2], 0.0048, 1e-16),
+  assert_near('shrink diagonal keeps variance', fin_shrink_cov(s, 0.2)[1][1], 0.04, 1e-16),
+  assert_near('shrink identity', fin_shrink_cov(s, 0.5, 'identity')[1][1], 0.5 * 0.04 + 0.5 * 0.14 / 3, 1e-15),
+  assert_near('shrink constant correlation', fin_shrink_cov(s, 1.0, 'constant_correlation')[1][2], (0.1 + 1.0 / 3) / 3 * 0.06, 1e-15),
+  assert_near('diversification ratio', fin_diversification_ratio(w, s), 1.432188112887994, 1e-12),
+  assert_near('effective positions', fin_effective_positions(w), 2.6315789473684212, 1e-12),
+  assert_near('kelly weights 1', fin_kelly_weights([0.08, 0.1, 0.04], s, 0.02, 0.5)[1], 0.7016434892541087, 1e-10),
+  assert_near('kelly weights 3', fin_kelly_weights([0.08, 0.1, 0.04], s, 0.02, 0.5)[3], 0.6776232616940581, 1e-10),
+  assert_near('ex ante tracking error', fin_ex_ante_tracking_error(w, [0.4, 0.4, 0.2], s), 0.03435112807463534, 1e-13),
+  assert_near('ex ante beta', fin_ex_ante_beta(w, [0.4, 0.4, 0.2], s), 0.9110032362459547, 1e-12),
+  assert_near('implied returns', fin_implied_returns(w, s)[2], 0.08, 1e-14)
+FROM (SELECT [[0.04, 0.006, 0.0], [0.006, 0.09, 0.01], [0.0, 0.01, 0.01]] AS s, [0.5, 0.3, 0.2] AS w);
+SELECT
+  assert_eq('cov to corr zero variance', fin_cov_to_corr([[0.0, 0.0], [0.0, 1.0]]), NULL),
+  assert_eq('cov to corr not symmetric', fin_cov_to_corr([[1.0, 0.2], [0.1, 1.0]]), NULL),
+  assert_eq('corr to cov length', fin_corr_to_cov([[1.0]], [0.1, 0.2]), NULL),
+  assert_eq('shrink null matrix', fin_shrink_cov(NULL, 0.1), NULL),
+  assert_eq('diversification shape', fin_diversification_ratio([0.5], [[1.0, 0.0], [0.0, 1.0]]), NULL),
+  assert_eq('effective positions empty', fin_effective_positions([]), NULL),
+  assert_eq('effective positions all zero', fin_effective_positions([0.0, 0.0]), NULL),
+  assert_eq('kelly singular', fin_kelly_weights([0.1, 0.1], [[1.0, 1.0], [1.0, 1.0]]), NULL),
+  assert_eq('ex ante beta zero benchmark', fin_ex_ante_beta([1.0], [0.0], [[1.0]]), NULL),
+  assert_eq('ex ante tracking error shape', fin_ex_ante_tracking_error([1.0], [0.5, 0.5], [[1.0]]), NULL),
+  assert_eq('implied returns shape', fin_implied_returns([1.0], [[1.0, 0.0], [0.0, 1.0]]), NULL);
+SELECT
+  assert_true('adjust bh', list_max(list_transform(list_zip(fin_adjust_pvalues(p), [0.025, 0.05, 0.05, 0.025, 0.6]), lambda z: abs(z[1] - z[2]))) < 1e-15),
+  assert_true('adjust holm', list_max(list_transform(list_zip(fin_adjust_pvalues(p, 'holm'), [0.04, 0.09, 0.09, 0.025, 0.6]), lambda z: abs(z[1] - z[2]))) < 1e-15),
+  assert_true('adjust bonferroni', list_max(list_transform(list_zip(fin_adjust_pvalues(p, 'bonferroni'), [0.05, 0.2, 0.15, 0.025, 1.0]), lambda z: abs(z[1] - z[2]))) < 1e-15),
+  assert_eq('adjust out of range', fin_adjust_pvalues([0.5, 1.5]), NULL),
+  assert_eq('adjust null element', fin_adjust_pvalues([0.5, NULL]), NULL)
+FROM (SELECT [0.01, 0.04, 0.03, 0.005, 0.6] AS p);

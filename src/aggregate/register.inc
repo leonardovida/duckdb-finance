@@ -40,5 +40,6 @@ void RegisterFinanceAggregates(ExtensionLoader &loader) {
 	RegisterReturnsRiskAggregates(loader);
 	RegisterRatioAggregates(loader);
 	RegisterStatisticsAggregates(loader);
+	RegisterInferenceAggregates(loader);
 	RegisterOptionSurfaceAggregates(loader);
 }

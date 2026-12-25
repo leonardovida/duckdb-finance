@@ -172,6 +172,10 @@ FROM (VALUES (0.010, 0.008), (-0.020, -0.015), (0.015, 0.010), (0.004, 0.002)) t
 SELECT fin_calmar(r, ts, 252) AS calmar
 FROM (VALUES (1, 0.05), (2, -0.10), (3, 0.02), (4, -0.03), (5, 0.08)) t(ts, r);
 
+-- fin_christoffersen_test
+SELECT fin_christoffersen_test(r, 0.0085, ts) AS coverage
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
+
 -- fin_conditional_drawdown_at_risk(r, confidence := 0.95)
 SELECT fin_conditional_drawdown_at_risk(r, 0.8 ORDER BY ts) AS cdar
 FROM (VALUES (1, 0.05), (2, -0.10), (3, 0.02), (4, -0.03), (5, 0.08)) t(ts, r);
@@ -212,9 +216,17 @@ FROM (VALUES (0.01), (-0.04), (0.02), (-0.01), (0.03), (-0.02), (0.005), (0.015)
 SELECT fin_data_quality_report(x) AS report
 FROM (VALUES (1.0), (NULL), ('nan'::DOUBLE), (2.0)) t(x);
 
+-- fin_deflated_sharpe
+SELECT fin_deflated_sharpe(r, 20, 0.5) AS probability
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
+
 -- fin_down_capture
 SELECT fin_down_capture(r, benchmark_r) AS down_capture
 FROM (VALUES (0.010, 0.008), (-0.020, -0.015), (0.015, 0.010), (-0.004, -0.006)) t(r, benchmark_r);
+
+-- fin_downside_beta
+SELECT fin_downside_beta(r, b) AS beta
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_downside_deviation(r, mar := 0, annualization := 252)
 SELECT fin_downside_deviation(r, 0.0, 252) AS downside_deviation
@@ -266,6 +278,10 @@ FROM (VALUES (0.10), (-0.05), (0.08)) t(r);
 SELECT fin_gross_return(r) AS gross_return
 FROM (VALUES (0.10), (-0.05), (0.08)) t(r);
 
+-- fin_hill_tail_index(r, tail_fraction := 0.05)
+SELECT fin_hill_tail_index(r, 0.1) AS tail_index
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
+
 -- fin_hit_ratio
 SELECT fin_hit_ratio(r, 0.0, 252) AS hit_ratio
 FROM (VALUES (0.02), (-0.01), (0.03), (-0.015)) t(r);
@@ -288,6 +304,10 @@ FROM (VALUES (DATE '2026-01-02', 0.20), (DATE '2026-01-05', 0.25), (DATE '2026-0
 SELECT fin_iv_rank(iv ORDER BY quote_date) AS iv_rank
 FROM (VALUES (DATE '2026-01-02', 0.20), (DATE '2026-01-05', 0.25), (DATE '2026-01-06', 0.18), (DATE '2026-01-07', 0.22)) t(quote_date, iv);
 
+-- fin_jarque_bera(x)
+SELECT fin_jarque_bera(r) AS normality
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
+
 -- fin_jensen_alpha
 SELECT fin_jensen_alpha(r, benchmark_r, 0.02, 252) AS jensen_alpha
 FROM (VALUES (0.010, 0.008), (-0.020, -0.015), (0.015, 0.010), (0.004, 0.002)) t(r, benchmark_r);
@@ -300,12 +320,20 @@ FROM range(10);
 SELECT fin_ks_test(x, y) AS ks
 FROM (VALUES (0.1, 0.4), (0.2, 0.5), (0.3, 0.6), (0.35, 0.7), (NULL, 0.8)) t(x, y);
 
+-- fin_kupiec_test(r, var, confidence := 0.95)
+SELECT fin_kupiec_test(r, 0.0085, 0.95) AS backtest
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
+
 -- fin_log_return
 SELECT fin_log_return(105.0, 100.0) AS log_return;
 
 -- fin_loss_rate
 SELECT fin_loss_rate(r) AS loss_rate
 FROM (VALUES (0.02), (-0.01), (0.03), (-0.015)) t(r);
+
+-- fin_m2
+SELECT fin_m2(r, b, 0.02) AS m2
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_mad
 SELECT fin_mad(x) AS mad
@@ -315,9 +343,17 @@ FROM (VALUES (1.0), (2.0), (2.0), (4.0), (10.0)) t(x);
 SELECT fin_mann_whitney_u(x, y) AS mwu
 FROM (VALUES (1.0, 4.0), (2.0, 5.0), (3.0, 6.0), (3.5, 7.0)) t(x, y);
 
+-- fin_martin_ratio
+SELECT fin_martin_ratio(r, ts, 0.02) AS martin
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
+
 -- fin_max_drawdown(r, initial_nav := 1)
 SELECT fin_max_drawdown(r ORDER BY ts) AS max_drawdown
 FROM (VALUES (1, 0.05), (2, -0.10), (3, 0.02), (4, -0.03), (5, 0.08)) t(ts, r);
+
+-- fin_min_track_record
+SELECT fin_min_track_record(r) AS observations_needed
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_missing_count
 SELECT fin_missing_count(x) AS missing
@@ -352,6 +388,10 @@ FROM (VALUES (1, 0.010, 0.008), (2, -0.020, -0.012), (3, 0.015, 0.011), (4, 0.00
 
 -- fin_price_from_return
 SELECT fin_price_from_return(100.0, 0.05, 'simple') AS price;
+
+-- fin_probabilistic_sharpe
+SELECT fin_probabilistic_sharpe(r, 1.0) AS probability
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_rank_corr
 SELECT fin_rank_corr(x, y, 'kendall') AS kendall_tau
@@ -488,6 +528,10 @@ FROM (VALUES (1, 0.05), (2, -0.10), (3, 0.02), (4, -0.03), (5, 0.08)) t(ts, r);
 -- fin_up_capture
 SELECT fin_up_capture(r, benchmark_r) AS up_capture
 FROM (VALUES (0.010, 0.008), (-0.020, -0.015), (0.015, 0.010), (0.004, 0.002)) t(r, benchmark_r);
+
+-- fin_upside_beta
+SELECT fin_upside_beta(r, b) AS beta
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_upside_deviation
 SELECT fin_upside_deviation(r, 0.0, 252) AS upside_deviation
@@ -1165,6 +1209,10 @@ FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close FROM range(60) t(i)
 -- fin_black_litterman_returns
 SELECT fin_black_litterman_returns([0.6, 0.4], [[0.04, 0.006], [0.006, 0.09]], [[1.0, -1.0]], [0.02], 0.05, NULL, 2.5) AS posterior_returns;
 
+-- fin_brinson(portfolio_weight, benchmark_weight, portfolio_return, benchmark_return)
+SELECT fin_brinson(wp, wb, rp, rb) AS attribution
+FROM (VALUES ('Tech', 0.5, 0.4, 0.05, 0.04), ('Energy', 0.2, 0.3, -0.01, 0.01), ('Health', 0.3, 0.3, 0.02, 0.02)) t(sector, wp, wb, rp, rb);
+
 -- fin_component_risk
 SELECT fin_component_risk([0.7, 0.3], [[0.04, 0.006], [0.006, 0.09]]) AS component_vol;
 
@@ -1172,9 +1220,15 @@ SELECT fin_component_risk([0.7, 0.3], [[0.04, 0.006], [0.006, 0.09]]) AS compone
 SELECT fin_corr_matrix(ts, asset, r) AS corr
 FROM (VALUES (1, 'AAA', 0.010), (1, 'BBB', 0.004), (2, 'AAA', -0.020), (2, 'BBB', -0.006), (3, 'AAA', 0.015), (3, 'BBB', 0.009), (4, 'AAA', 0.003), (4, 'BBB', -0.002)) t(ts, asset, r);
 
+-- fin_corr_to_cov(corr_matrix, vols)
+SELECT fin_corr_to_cov([[1.0, 0.1], [0.1, 1.0]], [0.2, 0.3]) AS cov;
+
 -- fin_cov_matrix(ts, asset, r)
 SELECT fin_cov_matrix(ts, asset, r) AS cov
 FROM (VALUES (1, 'AAA', 0.010), (1, 'BBB', 0.004), (2, 'AAA', -0.020), (2, 'BBB', -0.006), (3, 'AAA', 0.015), (3, 'BBB', 0.009), (4, 'AAA', 0.003), (4, 'BBB', -0.002)) t(ts, asset, r);
+
+-- fin_cov_to_corr(cov_matrix)
+SELECT fin_cov_to_corr([[0.04, 0.006], [0.006, 0.09]]) AS corr;
 
 -- fin_curve_discount_factor(maturities, zero_rates, t)
 SELECT fin_curve_discount_factor([0.5, 1.0, 2.0], [0.04, 0.045, 0.05], 1.5) AS discount_factor;
@@ -1182,8 +1236,20 @@ SELECT fin_curve_discount_factor([0.5, 1.0, 2.0], [0.04, 0.045, 0.05], 1.5) AS d
 -- fin_discount_factor(rate, t, compounding := 'continuous', frequency := 1)
 SELECT fin_discount_factor(0.05, 2.0, 'semiannual', 2) AS discount_factor;
 
+-- fin_diversification_ratio(weights, cov_matrix)
+SELECT fin_diversification_ratio([0.6, 0.4], [[0.04, 0.006], [0.006, 0.09]]) AS ratio;
+
+-- fin_effective_positions(weights)
+SELECT fin_effective_positions([0.5, 0.3, 0.2]) AS positions;
+
 -- fin_equal_weights(n)
 SELECT fin_equal_weights(4) AS weights;
+
+-- fin_ex_ante_beta
+SELECT fin_ex_ante_beta([0.7, 0.3], [0.5, 0.5], [[0.04, 0.006], [0.006, 0.09]]) AS beta;
+
+-- fin_ex_ante_tracking_error
+SELECT fin_ex_ante_tracking_error([0.7, 0.3], [0.5, 0.5], [[0.04, 0.006], [0.006, 0.09]]) AS tracking_error;
 
 -- fin_factor_alpha
 SELECT fin_factor_alpha(r, factor_r, 0.02, 252) AS alpha
@@ -1197,8 +1263,14 @@ FROM (VALUES (1.0, 0.01), (2.0, 0.00), (3.0, 0.02), (4.0, 0.03), (5.0, 0.025)) t
 SELECT fin_factor_turnover(ts, asset, factor, 1) AS turnover
 FROM (VALUES (1, 'A', 1.0), (1, 'B', 2.0), (1, 'C', 3.0), (2, 'A', 1.0), (2, 'B', 3.0), (2, 'C', 2.0), (3, 'A', 2.0), (3, 'B', 3.0), (3, 'C', 1.0)) t(ts, asset, factor);
 
+-- fin_implied_returns
+SELECT fin_implied_returns([0.6, 0.4], [[0.04, 0.006], [0.006, 0.09]]) AS implied;
+
 -- fin_inverse_vol_weights(vols)
 SELECT fin_inverse_vol_weights([0.10, 0.20, 0.40]) AS weights;
+
+-- fin_kelly_weights(mu, cov_matrix, risk_free := 0.0, fraction := 1.0)
+SELECT fin_kelly_weights([0.08, 0.10], [[0.04, 0.006], [0.006, 0.09]], 0.02, 0.5) AS half_kelly;
 
 -- fin_marginal_risk
 SELECT fin_marginal_risk([0.7, 0.3], [[0.04, 0.006], [0.006, 0.09]]) AS cov_times_weights;
@@ -1273,6 +1345,9 @@ SELECT fin_risk_contribution([0.7, 0.3], [[0.04, 0.006], [0.006, 0.09]]) AS risk
 
 -- fin_risk_parity_weights
 SELECT fin_risk_parity_weights([[0.04, 0.006], [0.006, 0.09]]) AS weights;
+
+-- fin_shrink_cov(cov_matrix, intensity := 0.1, target := 'diagonal')
+SELECT fin_shrink_cov([[0.04, 0.02], [0.02, 0.09]], 0.2) AS shrunk;
 
 -- fin_turnover(old_weights, new_weights)
 SELECT fin_turnover([0.5, 0.3, 0.2], [0.4, 0.4, 0.2]) AS turnover;
@@ -1499,6 +1574,13 @@ SELECT * FROM fin_volume_bars('ticks', 'ts', 'price', 'volume', 500.0);
 SELECT fin_adf(x, ts, 1, 'c') AS adf
 FROM (SELECT i AS ts, sin(i * 1.7) + 0.3 * cos(i * 0.9) AS x FROM range(40) t(i));
 
+-- fin_adjust_pvalues(pvalues, method := 'bh')
+SELECT fin_adjust_pvalues([0.01, 0.04, 0.03, 0.005]) AS adjusted;
+
+-- fin_arch_lm
+SELECT fin_arch_lm(r, ts, 5) AS arch
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
+
 -- fin_autocorr
 SELECT fin_autocorr(x, ts, 1) AS lag1_autocorr
 FROM (SELECT i AS ts, sin(i / 3) AS x FROM range(30) t(i));
@@ -1515,6 +1597,10 @@ FROM (VALUES (0.01), (0.02), (-0.01), (0.015)) t(r);
 SELECT fin_changes(x, ts) AS changes
 FROM (VALUES (1, 1.0), (2, 1.0), (3, 2.0), (4, 2.0), (5, 1.0)) t(ts, x);
 
+-- fin_cointegration
+SELECT fin_cointegration(y, x, ts) AS pair
+FROM (SELECT i AS ts, 50 + i * 0.1 + sin(i * i * 0.7) AS x, 20 + 1.5 * (50 + i * 0.1 + sin(i * i * 0.7)) + sin(i * i * 1.3) AS y FROM range(120) t(i));
+
 -- fin_crosscorr
 SELECT fin_crosscorr(x, y, ts, 1) AS lagged_corr
 FROM (SELECT i AS ts, sin(i / 3) AS x, sin((i - 1) / 3) AS y FROM range(30) t(i));
@@ -1525,6 +1611,10 @@ FROM (VALUES (1, 10.0), (2, 12.0), (3, 11.5)) t(ts, x);
 
 -- fin_dot(a, b)
 SELECT fin_dot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]) AS dot;
+
+-- fin_durbin_watson
+SELECT fin_durbin_watson(r, ts) AS dw
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_dv01(coupon_rate, ytm, maturity, frequency := 2, face := 100)
 SELECT fin_dv01(0.05, 0.04, 5.0, 2, 100.0) AS dv01;
@@ -1576,6 +1666,10 @@ FROM (VALUES (1, 1.0), (2, 0.6), (3, 0.5), (4, 0.2), (5, 0.25), (6, 0.05), (7, 0
 -- fin_hurst
 SELECT fin_hurst(x, ts) AS hurst
 FROM (SELECT i AS ts, sin(i * 1.3) + 0.5 * sin(i * 0.37) AS x FROM range(64) t(i));
+
+-- fin_kpss
+SELECT fin_kpss(r, ts) AS kpss
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_last_non_null
 SELECT fin_last_non_null(x, ts) AS last_value
@@ -1634,6 +1728,10 @@ FROM (VALUES (100.0, 102.0, 99.0, 101.0), (101.0, 103.0, 100.5, 102.5), (102.5, 
 -- fin_var(r, confidence := 0.95, method := 'historical', loss_positive := true)
 SELECT fin_var(r, 0.9, 'historical', true) AS var
 FROM (VALUES (0.01), (-0.04), (0.02), (-0.01), (0.03), (-0.02), (0.005), (0.015), (-0.03), (0.01)) t(r);
+
+-- fin_variance_ratio
+SELECT fin_variance_ratio(r, ts, 5) AS vr
+FROM (SELECT i AS ts, 0.0005 + 0.01 * sin(i * i * 0.7) AS r, 0.0003 + 0.008 * sin(i * i * 0.7 + 0.5) AS b FROM range(120) t(i));
 
 -- fin_version()
 SELECT fin_version() AS version;

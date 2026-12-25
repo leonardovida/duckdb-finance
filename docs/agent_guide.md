@@ -20,7 +20,7 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 445 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 472 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.
@@ -94,9 +94,9 @@ function is called.
 
 | Kind | Count | Call shape | Notes |
 |---|---|---|---|
-| `scalar` | 160 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
-| `aggregate` | 116 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
-| `macro` | 136 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
+| `scalar` | 167 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
+| `aggregate` | 120 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
+| `macro` | 152 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
 | `table` | 33 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
 
 ## Conventions That Apply Everywhere
@@ -160,9 +160,8 @@ the result.
    For a file scan or subquery, pass a parenthesized query as the name:
    `fin_tick_bars('(FROM read_parquet(''trades.parquet''))', 'ts', 'price', 100)`.
 7. **Windowing a multi-aggregate macro.** Macros that combine several
-   aggregates (for example `fin_calmar`) cannot run with `OVER`. Divide their
-   windowed parts instead:
-   `fin_cagr(r) OVER w / nullif(abs(fin_max_drawdown(r) OVER w), 0)`.
+   aggregates (for example `fin_performance`) cannot run with `OVER`. Call
+   the single metrics instead: `fin_calmar(r, ts) OVER w`.
    The conventions in the function reference list the macros that do run.
    Grouped calls to a macro reject `FILTER`, `DISTINCT` and `ORDER BY`; filter
    inside the argument instead: `fin_win_rate(CASE WHEN r <> 0 THEN r END)`.
@@ -197,7 +196,11 @@ the result.
 | Risk-adjusted performance | `fin_sharpe`, `fin_sortino`, `fin_calmar`, `fin_omega_ratio` |
 | Volatility | `fin_volatility`, `fin_ewma_vol`, `fin_parkinson_vol`, `fin_yang_zhang_vol` |
 | Drawdown | `fin_max_drawdown`, `fin_avg_drawdown`, `fin_ulcer_index` |
-| Tail risk | `fin_var`, `fin_cvar` |
+| Tail risk | `fin_var`, `fin_cvar`, `fin_hill_tail_index` |
+| Backtest a VaR model | `fin_kupiec_test`, `fin_christoffersen_test` |
+| Is a Sharpe ratio luck? | `fin_probabilistic_sharpe`, `fin_deflated_sharpe` for the best of many strategies, `fin_min_track_record` |
+| Pairs trading and mean reversion | `fin_cointegration`, `fin_adf`, `fin_kpss`, `fin_variance_ratio` |
+| Regression and return diagnostics | `fin_jarque_bera`, `fin_ljung_box`, `fin_arch_lm`, `fin_durbin_watson` |
 | Benchmark-relative | `fin_beta`, `fin_alpha`, `fin_tracking_error`, `fin_information_ratio` |
 | Option price and Greeks | `fin_bsm_all` for a live European option, `fin_bsm_price` at expiry or zero volatility, `fin_black76_price` for futures, `fin_bachelier_price` for normal vol |
 | American option (listed US equities and ETFs) | `fin_american_price`, `fin_american_greeks`, `fin_american_all`, and `fin_american_implied_vol` for quotes |
@@ -213,6 +216,9 @@ the result.
 | Curve | `fin_bootstrap_curve`, `fin_interpolate_curve`, `fin_curve_zero_rate`, `fin_curve_discount_factor`, `fin_nelson_siegel` |
 | Day counts and calendars | `fin_yearfrac`, `fin_is_business_day`, `fin_next_business_day`, `fin_prev_business_day`, `fin_business_days_between`, `fin_calendar` |
 | Portfolio math on lists | `fin_portfolio_return`, `fin_portfolio_vol`, `fin_portfolio_sharpe` |
+| Performance attribution by segment | `fin_brinson` |
+| Active risk from weights | `fin_ex_ante_tracking_error`, `fin_ex_ante_beta` |
+| Covariance cleanup before optimizing | `fin_shrink_cov`, `fin_nearest_psd`, `fin_cov_to_corr`, `fin_corr_to_cov` |
 | Portfolio weights | `fin_min_variance_weights`, `fin_max_sharpe_weights`, `fin_risk_parity_weights`, `fin_inverse_vol_weights`, `fin_efficient_frontier` |
 | Signal across assets on one date | `fin_cs_winsorize`, `fin_cs_zscore`, `fin_cs_rank`, `fin_cs_demean`; pass `(date, sector)` for sector-neutral scores |
 | Signal to weights to profit and loss | `fin_cs_weight`, `fin_backtest` |

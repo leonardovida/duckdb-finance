@@ -9,7 +9,7 @@ nav_order: 1
 # DuckDB Finance
 
 <p class="lead">Price options, calculate drawdowns and measure portfolio risk in DuckDB.
-Each of the 445 functions runs locally on the inputs you supply.</p>
+Each of the 472 functions runs locally on the inputs you supply.</p>
 
 <form class="catalog-search" action="{{ '/function-reference/' | relative_url }}" role="search">
   <label for="catalog-query">Find a function or SQL example</label>

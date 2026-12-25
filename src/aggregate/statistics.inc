@@ -19,7 +19,8 @@ static double StatNaN() {
 // Continued fraction for the regularized incomplete beta (modified Lentz).
 static double StatBetaContinuedFraction(double a, double b, double x) {
 	constexpr int MAX_ITER = 10000;
-	constexpr double EPS = 1e-16;
+	// Two units in the last place: the last factor can settle next to one instead of on it.
+	constexpr double EPS = 4.5e-16;
 	constexpr double TINY = 1e-300;
 	double qab = a + b, qap = a + 1.0, qam = a - 1.0;
 	double c = 1.0;

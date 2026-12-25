@@ -40,6 +40,7 @@ namespace {
 #include "scalar/market_data.inc"
 #include "portfolio_qp.inc"
 #include "scalar/portfolio_optimizers.inc"
+#include "scalar/portfolio_analytics.inc"
 
 } // namespace
 
