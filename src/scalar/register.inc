@@ -145,6 +145,8 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	            BSMImpliedVolFunction);
 	AddOverload(iv, {OptionSpecType(), number}, number, BSMImpliedVolFunction);
 	FinanceRegisterFunction(loader, std::move(iv));
+	AddScalar(loader, "fin_bsm_strike_from_delta", {varchar, number, number, number, number, number, number}, number,
+	          BSMStrikeFromDeltaFunction);
 	RegisterOptionFunction(loader, "fin_bsm_prob_itm", BSMProbITMFunction);
 	RegisterOptionFunction(loader, "fin_bsm_prob_touch", BSMProbTouchFunction);
 	RegisterOptionFunction(loader, "fin_bsm_elasticity", BSMElasticityFunction);

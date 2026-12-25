@@ -4,7 +4,7 @@
 [![DuckDB checks](https://github.com/leonardovida/duckdb-finance/actions/workflows/duckdb-check.yml/badge.svg)](https://github.com/leonardovida/duckdb-finance/actions/workflows/duckdb-check.yml)
 
 Calculate returns and risk, price options and bonds, and analyze portfolios
-directly in DuckDB. The `finance` community extension adds **430 SQL functions**
+directly in DuckDB. The `finance` community extension adds **436 SQL functions**
 that run locally on your data. You supply prices, cash flows and model inputs.
 The extension makes no network calls.
 

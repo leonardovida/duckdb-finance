@@ -385,6 +385,25 @@ static void BSMPriceDatesFunction(DataChunk &args, ExpressionState &, Vector &re
 	});
 }
 
+//! (kind, delta, spot, ttm, rate, vol[, dividend_yield]): the strike with that spot delta.
+static void BSMStrikeFromDeltaFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	ConfigArg<bool> kind(args, 0, ParseCallKind, true);
+	ExecuteDouble(args, result, [&](const PreparedInputs &input, idx_t row) {
+		const double sign = kind.Get(input, row) ? 1.0 : -1.0;
+		const double delta = input.GetDouble(1, row);
+		const double spot = input.GetDouble(2, row);
+		const double ttm = input.GetDouble(3, row);
+		const double rate = input.GetDouble(4, row);
+		const double vol = input.GetDouble(5, row);
+		const double q = OptionalDouble(input, 6, row, 0.0);
+		if (!(spot > 0.0) || !(ttm > 0.0) || !(vol > 0.0)) {
+			return FIN_NAN;
+		}
+		const double d1 = sign * NormInv(sign * delta * std::exp(q * ttm));
+		return spot * std::exp((rate - q + 0.5 * vol * vol) * ttm - d1 * vol * std::sqrt(ttm));
+	});
+}
+
 static void Black76GreeksFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	ConfigArg<bool> kind(args, 0, ParseCallKind, true);
 	ExecuteStructRows<5>(args, result, [&](const PreparedInputs &input, idx_t row, array<double, 5> &v) {

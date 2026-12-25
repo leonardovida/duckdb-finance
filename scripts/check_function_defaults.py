@@ -50,6 +50,7 @@ SAMPLES = {
     "debt": "120.0",
     "debt_to_equity": "0.6",
     "debt_value": "300.0",
+    "delta": "0.25",
     "denominator": "(i % 3)::DOUBLE",
     "df1": "0.97",
     "df2": "0.93",
@@ -134,6 +135,8 @@ OVERRIDES = {
     ("fin_bsm_implied_vol", "price"): "6.0",
     ("fin_digital_price", "price"): "6.0",
     ("fin_volume_profile", "price"): PRICE,
+    ("fin_sabr_fit", "strike"): "90.0 + i",
+    ("fin_variance_swap_strike", "strike"): "90.0 + i",
     ("fin_sabr_vol", "beta"): "0.5",
     ("fin_sabr_vol", "alpha"): "2.0",
 }
