@@ -28,6 +28,7 @@ namespace duckdb {
 namespace {
 
 #include "table_functions/common.inc"
+#include "dense_solve.inc"
 #include "portfolio_qp.inc"
 #include "table_functions/portfolio_math.inc"
 #include "table_functions/option_chain.inc"
