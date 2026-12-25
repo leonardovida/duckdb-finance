@@ -177,6 +177,14 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	AddScalar(loader, "fin_binomial_price",
 	          {varchar, number, number, number, number, number, number, bigint, varchar, varchar}, number,
 	          BinomialPriceFunction);
+	RegisterOptionFunction(loader, "fin_american_price", AmericanPriceFunction);
+	RegisterOptionFunction(loader, "fin_american_greeks", AmericanGreeksFunction, {}, GreeksType());
+	RegisterOptionFunction(loader, "fin_american_all", AmericanAllFunction, {}, AmericanAllType());
+	ScalarFunctionSet american_iv(FinanceFunctionName("fin_american_implied_vol"));
+	AddOverload(american_iv, {varchar, number, number, number, number, number, number}, number,
+	            AmericanImpliedVolFunction);
+	AddOverload(american_iv, {OptionSpecType(), number}, number, AmericanImpliedVolFunction);
+	FinanceRegisterFunction(loader, std::move(american_iv));
 	RegisterOptionFunction(loader, "fin_digital_price", DigitalPriceFunction, {number});
 	RegisterOptionFunction(loader, "fin_asset_or_nothing_price", AssetOrNothingPriceFunction);
 	RegisterOptionFunction(loader, "fin_asian_geometric_price", AsianGeometricPriceFunction);
