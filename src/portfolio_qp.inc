@@ -104,56 +104,74 @@ struct PortfolioQP {
 };
 
 static double PortfolioQPDot(const vector<double> &a, const vector<double> &b) {
+	const auto left = a.data(), right = b.data();
 	double sum = 0.0;
 	for (idx_t i = 0; i < a.size(); i++) {
-		sum += a[i] * b[i];
+		sum += left[i] * right[i];
 	}
 	return sum;
 }
 
-// Gaussian elimination with partial pivoting; false when (numerically) singular.
-static bool PortfolioQPSolveDense(vector<vector<double>> m, vector<double> &rhs) {
-	auto n = rhs.size();
-	double scale = 0.0;
-	for (auto &row : m) {
-		for (auto v : row) {
-			scale = std::max(scale, std::fabs(v));
-		}
-	}
-	if (scale == 0.0) {
-		return false;
-	}
-	for (idx_t col = 0; col < n; col++) {
-		idx_t pivot = col;
-		for (idx_t r = col + 1; r < n; r++) {
-			if (std::fabs(m[r][col]) > std::fabs(m[pivot][col])) {
-				pivot = r;
+// A start point for min y'Sy s.t. a'y = 1, y >= 0: solve without the bounds, drop every negative asset and repeat.
+// The result is feasible and usually only a few changes away from the optimal set of assets, while a single-asset
+// start needs one solve per asset that enters. False when the clipped problem has no solution.
+static bool PortfolioClippedStart(const vector<double> &cov, const vector<double> &a, idx_t n, vector<double> &y) {
+	vector<idx_t> kept(n);
+	std::iota(kept.begin(), kept.end(), 0);
+	while (!kept.empty()) {
+		const auto m = kept.size();
+		vector<double> factor(m * m);
+		vector<double> z(m);
+		for (idx_t r = 0; r < m; r++) {
+			const auto row = cov.data() + kept[r] * n;
+			for (idx_t s = 0; s < m; s++) {
+				factor[r * m + s] = row[kept[s]];
 			}
+			z[r] = a[kept[r]];
 		}
-		if (std::fabs(m[pivot][col]) <= 1e-14 * scale) {
+		double scale = 0.0;
+		for (idx_t r = 0; r < m; r++) {
+			scale = std::max(scale, factor[r * m + r]);
+		}
+		if (!DenseCholeskyFactor(factor, m, [&](idx_t) { return 1e-14 * scale; })) {
 			return false;
 		}
-		std::swap(m[pivot], m[col]);
-		std::swap(rhs[pivot], rhs[col]);
-		for (idx_t r = col + 1; r < n; r++) {
-			auto factor = m[r][col] / m[col][col];
-			if (factor == 0.0) {
-				continue;
+		const auto l = factor.data();
+		for (idx_t i = 0; i < m; i++) {
+			for (idx_t p = 0; p < i; p++) {
+				z[i] -= l[i * m + p] * z[p];
 			}
-			for (idx_t k = col; k < n; k++) {
-				m[r][k] -= factor * m[col][k];
+			z[i] /= l[i * m + i];
+		}
+		for (idx_t i = m; i-- > 0;) {
+			z[i] /= l[i * m + i];
+			for (idx_t p = 0; p < i; p++) {
+				z[p] -= l[i * m + p] * z[i];
 			}
-			rhs[r] -= factor * rhs[col];
 		}
-	}
-	for (idx_t i = n; i-- > 0;) {
-		double sum = rhs[i];
-		for (idx_t k = i + 1; k < n; k++) {
-			sum -= m[i][k] * rhs[k];
+		double total = 0.0;
+		for (idx_t r = 0; r < m; r++) {
+			total += a[kept[r]] * z[r];
 		}
-		rhs[i] = sum / m[i][i];
+		if (!(total > 0.0) || !std::isfinite(total)) {
+			return false;
+		}
+		vector<idx_t> positive;
+		for (idx_t r = 0; r < m; r++) {
+			if (z[r] > 0.0) {
+				positive.push_back(kept[r]);
+			}
+		}
+		if (positive.size() == m) {
+			y.assign(n, 0.0);
+			for (idx_t r = 0; r < m; r++) {
+				y[kept[r]] = z[r] / total;
+			}
+			return true;
+		}
+		kept = std::move(positive);
 	}
-	return true;
+	return false;
 }
 
 // Primal active-set QP: min 1/2 x'Gx + c'x subject to the equalities and
@@ -192,18 +210,35 @@ static bool PortfolioQPSolveFrom(const PortfolioQP &qp, vector<double> &x, vecto
 	auto n = qp.n;
 	auto n_eq = qp.a_eq.size();
 	vector<double> in_norm(qp.a_in.size());
+	// The asset of an inequality that bounds a single weight. A working bound fixes its weight, so the KKT system
+	// only needs the free weights.
+	vector<idx_t> bound_asset(qp.a_in.size(), DConstants::INVALID_INDEX);
 	for (idx_t i = 0; i < qp.a_in.size(); i++) {
 		double s = 0.0;
-		for (auto v : qp.a_in[i]) {
+		idx_t nonzero = 0;
+		for (idx_t k = 0; k < n; k++) {
+			const auto v = qp.a_in[i][k];
 			s += std::fabs(v);
+			if (v != 0.0) {
+				nonzero++;
+				bound_asset[i] = k;
+			}
 		}
 		in_norm[i] = s;
+		if (nonzero != 1) {
+			bound_asset[i] = DConstants::INVALID_INDEX;
+		}
 	}
+	auto constraint_dot = [&](idx_t i, const vector<double> &values) {
+		const auto asset = bound_asset[i];
+		return asset == DConstants::INVALID_INDEX ? PortfolioQPDot(qp.a_in[i], values)
+		                                          : qp.a_in[i][asset] * values[asset];
+	};
 	vector<bool> in_working(qp.a_in.size(), false);
 	vector<idx_t> filtered;
 	for (auto i : working) {
 		if (i < qp.a_in.size() && !in_working[i] &&
-		    std::fabs(PortfolioQPDot(qp.a_in[i], x) - qp.b_in[i]) <= 1e-12 * (1.0 + std::fabs(qp.b_in[i]))) {
+		    std::fabs(constraint_dot(i, x) - qp.b_in[i]) <= 1e-12 * (1.0 + std::fabs(qp.b_in[i]))) {
 			in_working[i] = true;
 			filtered.push_back(i);
 		}
@@ -219,29 +254,58 @@ static bool PortfolioQPSolveFrom(const PortfolioQP &qp, vector<double> &x, vecto
 			grad[r] = PortfolioQPDot(qp.g[r], x) + qp.c[r];
 		}
 		auto m = n_eq + working.size();
-		auto size = n + m;
-		vector<vector<double>> kkt(size, vector<double>(size, 0.0));
-		vector<double> rhs(size, 0.0);
-		for (idx_t r = 0; r < n; r++) {
-			for (idx_t k = 0; k < n; k++) {
-				kkt[r][k] = qp.g[r][k];
-			}
-			rhs[r] = -grad[r];
+		// Split the working set into fixed weights and general rows.
+		vector<bool> fixed(n, false);
+		vector<const vector<double> *> rows;
+		for (auto &row : qp.a_eq) {
+			rows.push_back(&row);
 		}
-		for (idx_t j = 0; j < m; j++) {
-			auto &row = j < n_eq ? qp.a_eq[j] : qp.a_in[working[j - n_eq]];
-			for (idx_t k = 0; k < n; k++) {
-				kkt[n + j][k] = row[k];
-				kkt[k][n + j] = -row[k];
+		for (auto i : working) {
+			const auto asset = bound_asset[i];
+			if (asset == DConstants::INVALID_INDEX) {
+				rows.push_back(&qp.a_in[i]);
+			} else if (fixed[asset]) {
+				return false; // both bounds of one weight are linearly dependent
+			} else {
+				fixed[asset] = true;
 			}
 		}
-		if (!PortfolioQPSolveDense(std::move(kkt), rhs)) {
+		vector<idx_t> free_assets;
+		for (idx_t k = 0; k < n; k++) {
+			if (!fixed[k]) {
+				free_assets.push_back(k);
+			}
+		}
+		const auto n_free = free_assets.size();
+		const auto size = n_free + rows.size();
+		vector<double> kkt(size * size, 0.0);
+		vector<double> solution(size, 0.0);
+		for (idx_t r = 0; r < n_free; r++) {
+			const auto source = qp.g[free_assets[r]].data();
+			const auto target = kkt.data() + r * size;
+			for (idx_t k = 0; k < n_free; k++) {
+				target[k] = source[free_assets[k]];
+			}
+			solution[r] = -grad[free_assets[r]];
+		}
+		for (idx_t j = 0; j < rows.size(); j++) {
+			const auto row = rows[j]->data();
+			for (idx_t k = 0; k < n_free; k++) {
+				kkt[(n_free + j) * size + k] = row[free_assets[k]];
+				kkt[k * size + n_free + j] = -row[free_assets[k]];
+			}
+		}
+		if (!DenseSolve(kkt, solution, 1e-14)) {
 			return false;
+		}
+		vector<double> step(n, 0.0);
+		for (idx_t k = 0; k < n_free; k++) {
+			step[free_assets[k]] = solution[k];
 		}
 		double p_norm = 0.0;
 		double x_norm = 1.0;
 		for (idx_t k = 0; k < n; k++) {
-			p_norm = std::max(p_norm, std::fabs(rhs[k]));
+			p_norm = std::max(p_norm, std::fabs(step[k]));
 			x_norm = std::max(x_norm, std::fabs(x[k]));
 		}
 		if (at_face_minimum || m >= n || p_norm <= 1e-13 * x_norm) {
@@ -253,8 +317,20 @@ static bool PortfolioQPSolveFrom(const PortfolioQP &qp, vector<double> &x, vecto
 			}
 			idx_t drop = DConstants::INVALID_INDEX;
 			double most_negative = -1e-11 * grad_norm;
+			idx_t general = n_free + n_eq;
 			for (idx_t j = 0; j < working.size(); j++) {
-				auto lambda = rhs[n + n_eq + j];
+				double lambda;
+				const auto asset = bound_asset[working[j]];
+				if (asset == DConstants::INVALID_INDEX) {
+					lambda = solution[general++];
+				} else {
+					// Row `asset` of G p - A' lambda = -grad.
+					lambda = grad[asset] + PortfolioQPDot(qp.g[asset], step);
+					for (idx_t r = 0; r < rows.size(); r++) {
+						lambda -= (*rows[r])[asset] * solution[n_free + r];
+					}
+					lambda /= qp.a_in[working[j]][asset];
+				}
 				if (lambda < most_negative) {
 					most_negative = lambda;
 					drop = j;
@@ -273,23 +349,20 @@ static bool PortfolioQPSolveFrom(const PortfolioQP &qp, vector<double> &x, vecto
 			if (in_working[i]) {
 				continue;
 			}
-			double ap = 0.0;
-			for (idx_t k = 0; k < n; k++) {
-				ap += qp.a_in[i][k] * rhs[k];
-			}
+			const auto ap = constraint_dot(i, step);
 			// A constraint that is linearly dependent on the working set has a'p = 0 up to roundoff; treating
 			// it as blocking would add a dependent row and make the next KKT system singular.
 			if (ap >= -1e-10 * in_norm[i] * p_norm) {
 				continue;
 			}
-			auto ratio = std::max(0.0, (qp.b_in[i] - PortfolioQPDot(qp.a_in[i], x)) / ap);
+			auto ratio = std::max(0.0, (qp.b_in[i] - constraint_dot(i, x)) / ap);
 			if (ratio < alpha) {
 				alpha = ratio;
 				blocking = i;
 			}
 		}
 		for (idx_t k = 0; k < n; k++) {
-			x[k] += alpha * rhs[k];
+			x[k] += alpha * step[k];
 		}
 		if (blocking != DConstants::INVALID_INDEX) {
 			in_working[blocking] = true;
@@ -487,25 +560,16 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 			}
 		}
 	}
-	// Cholesky positive-definiteness check.
+	vector<double> flat_cov(n * n);
+	for (idx_t i = 0; i < n; i++) {
+		std::copy(cov[i].begin(), cov[i].end(), flat_cov.begin() + NumericCast<int64_t>(i * n));
+	}
 	{
-		vector<vector<double>> l(n, vector<double>(n, 0.0));
-		for (idx_t j = 0; j < n; j++) {
-			double diag = cov[j][j];
-			for (idx_t k = 0; k < j; k++) {
-				diag -= l[j][k] * l[j][k];
-			}
-			if (!(diag > 1e-14 * std::max(1e-300, std::fabs(cov[j][j])))) {
-				throw InvalidInputException("%s: covariance must be positive definite", function_name);
-			}
-			l[j][j] = std::sqrt(diag);
-			for (idx_t i = j + 1; i < n; i++) {
-				double s = cov[i][j];
-				for (idx_t k = 0; k < j; k++) {
-					s -= l[i][k] * l[j][k];
-				}
-				l[i][j] = s / l[j][j];
-			}
+		auto factor = flat_cov;
+		if (!DenseCholeskyFactor(factor, n, [&](idx_t j) {
+			    return 1e-14 * std::max(1e-300, std::fabs(flat_cov[j * n + j]));
+		    })) {
+			throw InvalidInputException("%s: covariance must be positive definite", function_name);
 		}
 	}
 	auto &objective = config.objective;
@@ -519,11 +583,16 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 	}
 	PortfolioBounds bounds {vector<double>(n, lb), vector<double>(n, ub)};
 	vector<double> zero(n, 0.0);
+	const bool only_long_bounds = lb == 0.0 && std::isinf(ub);
 
 	if (objective == "min_variance") {
 		auto qp = PortfolioBudgetQP(cov, zero, bounds);
 		vector<idx_t> working;
-		return PortfolioQPRun(qp, PortfolioFeasiblePoint(mu, bounds), working, function_name);
+		vector<double> start;
+		if (!only_long_bounds || !PortfolioClippedStart(flat_cov, vector<double>(n, 1.0), n, start)) {
+			start = PortfolioFeasiblePoint(mu, bounds);
+		}
+		return PortfolioQPRun(qp, std::move(start), working, function_name);
 	}
 	if (objective == "max_utility") {
 		if (!std::isfinite(config.risk_aversion) || config.risk_aversion <= 0.0) {
@@ -732,8 +801,10 @@ static vector<double> PortfolioOptimizeSolveRaw(const vector<double> &mu, const 
 		}
 	}
 	vector<double> y(n);
-	for (idx_t i = 0; i < n; i++) {
-		y[i] = w0[i] / scale;
+	if (!only_long_bounds || !PortfolioClippedStart(flat_cov, excess, n, y)) {
+		for (idx_t i = 0; i < n; i++) {
+			y[i] = w0[i] / scale;
+		}
 	}
 	vector<idx_t> working;
 	y = PortfolioQPRun(qp, y, working, function_name);
