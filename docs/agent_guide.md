@@ -20,7 +20,7 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 439 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 445 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.
@@ -200,6 +200,7 @@ the result.
 | Option price and Greeks | `fin_bsm_all` for a live European option, `fin_bsm_price` at expiry or zero volatility, `fin_black76_price` for futures, `fin_bachelier_price` for normal vol |
 | American option (listed US equities and ETFs) | `fin_american_price`, `fin_american_greeks`, `fin_american_all`, and `fin_american_implied_vol` for quotes |
 | Implied volatility | `fin_bsm_implied_vol`, `fin_black76_implied_vol`, `fin_bachelier_implied_vol` |
+| Volatility surface | `fin_svi_fit` and `fin_sabr_fit` per expiry, `fin_variance_swap_strike` for a VIX-style level, `fin_implied_forward` for the forward, `fin_bsm_strike_from_delta` for 25-delta strikes |
 | Discounting and cash flows | `fin_npv(rate, cashflows)` starts at time zero. Use `fin_irr` for equal periods. `fin_xirr` nets flows by date and annualizes on ACT/365F. Fewer than two dates with a nonzero balance give `NULL`. |
 | Bonds with settlement and maturity dates | `fin_bond_price_dates`, `fin_bond_ytm_dates`, `fin_bond_analytics`, `fin_bond_cashflows` |
 | Bonds with a maturity in years, rounded to whole coupon periods | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity`, `fin_dv01` |

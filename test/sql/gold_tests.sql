@@ -526,6 +526,125 @@ SELECT
   assert_true('american dividend early exercise retained', fin_binomial_price('call', 150, 100, 1, .02, .2, .2, 200, 'american') > fin_binomial_price('call', 150, 100, 1, .02, .2, .2)),
   assert_true('american put early exercise retained', fin_binomial_price('put', 80, 100, 1, .1, .2, 0, 200, 'american') > fin_binomial_price('put', 80, 100, 1, .1, .2));
 
+-- Strike from delta inverts fin_bsm_delta.
+SELECT assert_true('strike from delta round trip', bool_and(
+  abs(fin_bsm_delta(kind, 100, fin_bsm_strike_from_delta(kind, d, 100, t, r, v, q), t, r, v, q) - d) < 1e-12))
+FROM (VALUES ('call', .25), ('call', .5), ('call', .9), ('put', -.25), ('put', -.1), ('put', -.75)) a(kind, d),
+     unnest([.02, 1, 5]) b(t), unnest([-.01, .05]) c(r), unnest([.05, .6]) e(v), unnest([0, .03]) f(q)
+WHERE abs(d) < exp(-q * t);
+SELECT
+  assert_near('at the money forward strike', fin_bsm_strike_from_delta('call', .5, 100, 1, .05, .2), 100 * exp(.05 + .02), 1e-10),
+  assert_eq('put delta must be negative', fin_bsm_strike_from_delta('put', .25, 100, 1, .05, .2), NULL),
+  assert_eq('call delta above the dividend discount', fin_bsm_strike_from_delta('call', .99, 100, 1, .05, .2, .05), NULL),
+  assert_eq('strike from delta zero vol', fin_bsm_strike_from_delta('call', .25, 100, 1, .05, 0), NULL),
+  assert_eq('strike from delta null', fin_bsm_strike_from_delta('call', NULL, 100, 1, .05, .2), NULL);
+
+-- Option-chain aggregates over a flat 20% smile (a one-point strike step overstates variance by 3.2e-5): forward 100 * exp((0.05 - 0.01) * 0.5), discount exp(-0.05 * 0.5).
+CREATE OR REPLACE TEMP TABLE flat_chain AS
+SELECT k::DOUBLE AS k, fin_bsm_price('call', 100, k, .5, .05, .2, .01) AS c, fin_bsm_price('put', 100, k, .5, .05, .2, .01) AS p
+FROM range(20, 401) t(k);
+CREATE OR REPLACE TEMP TABLE long_chain AS
+SELECT k, 'call' AS kind, c AS price FROM flat_chain UNION ALL SELECT k, 'put', p FROM flat_chain;
+SELECT
+  assert_near('implied forward', f.forward, 100 * exp(.02), 1e-9),
+  assert_near('implied discount factor', f.discount_factor, exp(-.025), 1e-12),
+  assert_near('implied rate', f.rate, .05, 1e-11),
+  assert_eq('implied forward strikes', f.strikes, 381.0),
+  assert_eq('implied forward without ttm', g.rate, NULL),
+  assert_near('implied forward without ttm forward', g.forward, f.forward, 0)
+FROM (SELECT fin_implied_forward(k, c, p, .5) AS f, fin_implied_forward(k, c, p) AS g FROM flat_chain);
+SELECT
+  assert_near('implied forward long chain',
+    fin_implied_forward(k, CASE WHEN kind = 'call' THEN price END, CASE WHEN kind = 'put' THEN price END).forward, 100 * exp(.02), 1e-9),
+  assert_near('variance swap long chain',
+    fin_variance_swap_strike(k, CASE WHEN kind = 'call' THEN price END, CASE WHEN kind = 'put' THEN price END, 100 * exp(.02), .5, .05), .04, 4e-5)
+FROM long_chain;
+SELECT
+  assert_near('variance swap flat smile', fin_variance_swap_strike(k, c, p, 100 * exp(.02), .5, .05), .04, 4e-5),
+  assert_near('variance swap one side at the money',
+    fin_variance_swap_strike(k, CASE WHEN k >= 103 THEN c END, CASE WHEN k <= 102 THEN p END, 100 * exp(.02), .5, .05),
+    fin_variance_swap_strike(k, c, p, 100 * exp(.02), .5, .05), 1e-12),
+  assert_eq('variance swap forward below all strikes', fin_variance_swap_strike(k, c, p, 10, .5, .05), NULL)
+FROM flat_chain;
+-- Hand computation: K0 = 100, Q = (5, 6.5, 4), dK = 10; 2 exp(0) / 1 * sum(dK / K^2 Q) - (101 / 100 - 1)^2.
+SELECT
+  assert_near('variance swap by hand', fin_variance_swap_strike(k, c, p, 101, 1),
+    2 * (10 / 8100.0 * 5 + 10 / 10000.0 * 6.5 + 10 / 12100.0 * 4) - .0001, 1e-15),
+  assert_eq('max pain', fin_max_pain(k, coi, poi), 100.0),
+  assert_eq('implied forward single strike', fin_implied_forward(k, c, p) FILTER (k = 90), NULL),
+  assert_eq('max pain empty', fin_max_pain(k, coi, poi) FILTER (false), NULL),
+  assert_eq('max pain without contracts', fin_max_pain(k, 0, 0), NULL),
+  assert_eq('max pain negative interest', fin_max_pain(k, -coi, poi), NULL)
+FROM (VALUES (90.0, 12.0, 5.0, 10, 80), (100.0, 7.0, 6.0, 50, 60), (110.0, 4.0, 14.0, 90, 5)) t(k, c, p, coi, poi);
+-- Max pain against the definition: total payout of every contract at each candidate strike.
+WITH oi AS (SELECT g, k::DOUBLE AS k, hash(g, k, 1) % 1000 AS coi, hash(g, k, 2) % 1000 AS poi FROM range(20) a(g), range(50, 150, 5) b(k)),
+payout AS (SELECT s.g, s.k AS s, sum(o.coi * greatest(s.k - o.k, 0) + o.poi * greatest(o.k - s.k, 0)) AS total
+           FROM oi s JOIN oi o USING (g) GROUP BY ALL)
+SELECT assert_true('max pain brute force', bool_and(m = e))
+FROM (SELECT g, fin_max_pain(k, coi, poi) AS m FROM oi GROUP BY g) JOIN (SELECT g, arg_min(s, (total, s)) AS e FROM payout GROUP BY g) USING (g);
+SELECT assert_true('max pain window', bool_and(m = 100.0))
+FROM (SELECT fin_max_pain(k, coi, poi) OVER () AS m FROM (VALUES (90.0, 10, 80), (100.0, 50, 60), (110.0, 90, 5)) t(k, coi, poi));
+
+-- Smile fits recover the parameters that generated the points, in any row order and with extra noise-free points.
+SELECT
+  assert_near('svi fit a', f.a, .02, 1e-6), assert_near('svi fit b', f.b, .1, 1e-6),
+  assert_near('svi fit rho', f.rho, -.4, 1e-5), assert_near('svi fit m', f.m, .05, 1e-6),
+  assert_near('svi fit sigma', f.sigma, .15, 1e-5), assert_near('svi fit rmse', f.rmse, 0, 1e-9),
+  assert_near('svi weighted fit', w.sigma, .15, 1e-5), assert_true('svi fit order independent', f = r)
+FROM (SELECT fin_svi_fit(k, v) AS f, fin_svi_fit(k, v, 1 + abs(k)) AS w, fin_svi_fit(k, v ORDER BY hash(k)) AS r
+      FROM (SELECT i / 20.0 AS k, fin_svi_total_variance(i / 20.0, .02, .1, -.4, .05, .15) AS v FROM range(-12, 13) t(i)));
+SELECT
+  assert_near('sabr fit alpha', f.alpha, .3, 1e-6), assert_eq('sabr fit beta', f.beta, .7),
+  assert_near('sabr fit rho', f.rho, -.35, 1e-5), assert_near('sabr fit nu', f.nu, .6, 1e-5),
+  assert_near('sabr fit rmse', f.rmse, 0, 1e-8), assert_near('sabr fit default beta', d.beta, 1, 0)
+FROM (SELECT fin_sabr_fit(k, v, 50, 1.5, .7) AS f, fin_sabr_fit(k, v, 50, 1.5) AS d
+      FROM (SELECT k, fin_sabr_vol(50, k, 1.5, .3, .7, -.35, .6) AS v FROM range(25, 100, 5) t(k)));
+SELECT
+  assert_true('svi flat smile', f.rmse < 1e-9 AND abs(fin_svi_total_variance(.1, f.a, f.b, f.rho, f.m, f.sigma) - .04) < 1e-8),
+  assert_eq('svi too few strikes', fin_svi_fit(k, .04) FILTER (k < .3), NULL),
+  assert_eq('svi negative variance', fin_svi_fit(k, -.04), NULL),
+  assert_eq('sabr too few strikes', fin_sabr_fit(k, .2, 1, 1) FILTER (k < .3), NULL)
+FROM (SELECT *, fin_svi_fit(k, .04) OVER () AS f FROM (SELECT i / 10.0 AS k FROM range(1, 11) t(i))) GROUP BY f;
+-- Points from a slice that dips below zero: the fit stays non-negative and rmse is the residual alone.
+WITH points AS (
+  SELECT k, w FROM (SELECT -.7 + i * .1 AS k, -.02 + .1 * sqrt((-.7 + i * .1) ** 2 + .01) AS w FROM range(15) t(i)) WHERE w > 0
+), fit AS (SELECT fin_svi_fit(k, w) AS f FROM points)
+SELECT
+  assert_true('svi fit never negative', (SELECT bool_and(coalesce(fin_svi_total_variance(-2 + i / 1000.0, f.a, f.b, f.rho, f.m, f.sigma) >= 0, false)) FROM range(4001) g(i))),
+  assert_true('svi constrained fit is close', f.rmse < .01),
+  assert_near('svi rmse is the residual', f.rmse, (SELECT sqrt(avg((fin_svi_total_variance(k, f.a, f.b, f.rho, f.m, f.sigma) - w) ** 2)) FROM points), 1e-12)
+FROM fit;
+-- NULL rows are skipped, invalid points make the result NULL.
+SELECT
+  assert_eq('sabr fit skips null rows', fin_sabr_fit(k, v, 100, 1), fin_sabr_fit(k, v, 100, 1) FILTER (k IS NOT NULL AND v IS NOT NULL)),
+  assert_eq('svi fit skips null rows', fin_svi_fit(k / 100, v), fin_svi_fit(k / 100, v) FILTER (k IS NOT NULL AND v IS NOT NULL)),
+  assert_eq('sabr fit all null', fin_sabr_fit(NULL, v, 100, 1), NULL),
+  assert_eq('sabr fit zero vol', fin_sabr_fit(k, IF(k = 90, 0, v), 100, 1), NULL),
+  assert_eq('sabr fit negative strike', fin_sabr_fit(IF(k = 90, -k, k), v, 100, 1), NULL),
+  assert_eq('sabr fit infinite vol', fin_sabr_fit(k, IF(k = 90, 'inf'::DOUBLE, v), 100, 1), NULL),
+  assert_eq('implied forward negative price', fin_implied_forward(k, -v, v), NULL),
+  assert_eq('variance swap infinite price', fin_variance_swap_strike(k, 'inf'::DOUBLE, v, 100, 1), NULL),
+  assert_eq('implied forward all null', fin_implied_forward(k, NULL, NULL), NULL)
+FROM (SELECT IF(i = 3, NULL, 80.0 + 5 * i)::DOUBLE AS k, IF(i = 5, NULL, .2 + .001 * abs(i - 4))::DOUBLE AS v FROM range(10) t(i));
+-- Sliding windows equal the same rows aggregated in a group. Only 17 windows reach close enough to the forward for a variance strike.
+CREATE OR REPLACE TEMP TABLE smile_rows AS
+SELECT k, c, p, .2 + .0005 * abs(k - 100) AS v FROM flat_chain WHERE k BETWEEN 80 AND 125;
+SELECT
+  assert_true('implied forward window', bool_and(w.f IS NOT DISTINCT FROM g.f)),
+  assert_true('variance swap window', bool_and(w.s IS NOT DISTINCT FROM g.s)),
+  assert_true('sabr fit window', bool_and(w.z IS NOT DISTINCT FROM g.z)),
+  assert_true('svi fit window', bool_and(w.r IS NOT DISTINCT FROM g.r)),
+  assert_true('windows have results', count(w.f) = 45 AND count(w.s) = 17 AND count(w.z) > 40 AND count(w.r) > 40)
+FROM (
+  SELECT k, fin_implied_forward(k, c, p, .5) OVER win AS f, fin_variance_swap_strike(k, c, p, 100, .5, .05) OVER win AS s,
+         fin_sabr_fit(k, v, 100, .5) OVER win AS z, fin_svi_fit(ln(k / 100), v * v * .5) OVER win AS r
+  FROM smile_rows WINDOW win AS (ORDER BY k ROWS BETWEEN 10 PRECEDING AND CURRENT ROW)
+) w JOIN (
+  SELECT a.k, fin_implied_forward(b.k, b.c, b.p, .5) AS f, fin_variance_swap_strike(b.k, b.c, b.p, 100, .5, .05) AS s,
+         fin_sabr_fit(b.k, b.v, 100, .5) AS z, fin_svi_fit(ln(b.k / 100), b.v * b.v * .5) AS r
+  FROM smile_rows a JOIN smile_rows b ON b.k BETWEEN a.k - 10 AND a.k GROUP BY a.k
+) g USING (k);
+
 -- American options. Expected values come from QuantLib 1.44 (QdFpAmericanEngine, high-precision scheme), with
 -- vega, theta and rho from central differences.
 CREATE OR REPLACE TEMP TABLE american_cases AS SELECT * FROM (VALUES

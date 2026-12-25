@@ -800,6 +800,9 @@ SELECT fin_bsm_rho('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 'market') AS rho_p
 -- fin_bsm_speed(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
 SELECT fin_bsm_speed('call', 100.0, 100.0, 1.0, 0.05, 0.2) AS speed;
 
+-- fin_bsm_strike_from_delta(kind, delta, spot, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_bsm_strike_from_delta('put', -0.25, 100.0, 0.25, 0.05, 0.2) AS strike;
+
 -- fin_bsm_theta(spec, unit := 'year')
 -- fin_bsm_theta(kind, spot, strike, ttm, rate, vol, dividend_yield := 0, unit := 'year')
 SELECT fin_bsm_theta('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 'day') AS theta_per_day;
@@ -830,6 +833,28 @@ SELECT fin_digital_price('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 10.0) AS pri
 
 -- fin_forward_price(spot, ttm, rate, dividend_yield := 0)
 SELECT fin_forward_price(100.0, 1.0, 0.05, 0.02) AS forward;
+
+-- fin_implied_forward(strike, call_price, put_price)
+-- fin_implied_forward(strike, call_price, put_price, ttm)
+SELECT fin_implied_forward(strike, call_price, put_price, 0.5) AS implied
+FROM (VALUES (90.0, 12.96, 0.74), (100.0, 5.88, 3.41), (110.0, 1.96, 9.24)) t(strike, call_price, put_price);
+
+-- fin_max_pain(strike, call_open_interest, put_open_interest)
+SELECT fin_max_pain(strike, call_oi, put_oi) AS max_pain
+FROM (VALUES (90.0, 100, 800), (100.0, 500, 600), (110.0, 900, 50)) t(strike, call_oi, put_oi);
+
+-- fin_sabr_fit(strike, vol, forward, ttm, beta := 1)
+SELECT fin_sabr_fit(strike, vol, 100.0, 1.0, 0.5) AS sabr
+FROM (VALUES (80.0, 0.262), (90.0, 0.228), (100.0, 0.203), (110.0, 0.189), (120.0, 0.184)) t(strike, vol);
+
+-- fin_svi_fit(k, w)
+-- fin_svi_fit(k, w, weight)
+SELECT fin_svi_fit(ln(strike / 100.0), vol * vol * 0.5) AS svi
+FROM (VALUES (80.0, 0.262), (90.0, 0.228), (95.0, 0.214), (100.0, 0.203), (110.0, 0.189), (120.0, 0.184)) t(strike, vol);
+
+-- fin_variance_swap_strike(strike, call_price, put_price, forward, ttm, rate := 0)
+SELECT 100 * sqrt(fin_variance_swap_strike(strike, call_price, put_price, 102.5, 0.5, 0.05)) AS vix_style
+FROM (VALUES (90.0, 12.96, 0.74), (100.0, 5.88, 3.41), (110.0, 1.96, 9.24)) t(strike, call_price, put_price);
 
 -- fin_option_market_spec
 SELECT fin_option_market_spec('call', 100.0, 100.0, DATE '2026-12-18', DATE '2026-01-02', 0.05, 0.2) AS spec;
