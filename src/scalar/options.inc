@@ -541,7 +541,14 @@ static double BarrierPrice(bool call, BarrierKind barrier_kind, double spot, dou
 		return knock_in ? rebate : vanilla;
 	}
 	if (vol == 0.0) {
-		return FIN_NAN;
+		// The spot moves in one direction, so it reaches the barrier when its end point does.
+		const double carry = rate - dividend_yield;
+		const double terminal = spot * std::exp(carry * ttm);
+		const bool reached = down ? terminal <= barrier : terminal >= barrier;
+		if (knock_in) {
+			return reached ? vanilla : rebate * std::exp(-rate * ttm);
+		}
+		return reached ? rebate * std::exp(-rate * std::log(barrier / spot) / carry) : vanilla;
 	}
 
 	const double phi = call ? 1.0 : -1.0;

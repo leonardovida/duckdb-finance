@@ -609,6 +609,16 @@ SELECT fin_implied_forward(k, 1.0, 1.0, k + 1.0) FROM range(3) t(k)
 fin_implied_forward: parameters must be constant within a group
 
 statement error
+SELECT fin_asian_price('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, -1)
+----
+fin_asian_price: observations must be between 0 and 100000, got -1
+
+statement error
+SELECT fin_double_barrier_price('call', 'up-out', 100.0, 100.0, 80.0, 120.0, 1.0, 0.05, 0.25)
+----
+fin_double_barrier_price: unknown double barrier kind 'up-out'; expected knock-in or knock-out
+
+statement error
 SELECT fin_american_price(fin_option_spec('put', 100.0, 100.0, 1.0, 0.05, 0.2))
 ----
 fin_american_price: option spec exercise 'european' is not supported by fin_american_price
