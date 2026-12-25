@@ -5654,3 +5654,5 @@ FROM fin_portfolio_risk_table('(FROM (VALUES (''A05'', 0.2), (''ZZZ'', 0), (''A0
     '(SELECT d, asset AS id, r FROM wide_panel)', 'd', 'r', 12, returns_asset_col := 'id'),
   (SELECT fin_volatility(p, 12) AS vol FROM (SELECT d, sum(r * CASE asset WHEN 'A05' THEN 0.2 WHEN 'A00' THEN 0.5 ELSE -0.3 END) AS p FROM wide_panel WHERE asset IN ('A00', 'A03', 'A05') GROUP BY d)),
   (SELECT fin_volatility(r, 12) AS a03 FROM wide_panel WHERE asset = 'A03');
+SELECT assert_eq('omega ratio with a non-finite return and a NULL threshold', fin_omega_ratio(r, q), NULL)
+FROM (VALUES ('inf'::DOUBLE, NULL), (0.1, 0.0), (-0.05, 0.0)) t(r, q);

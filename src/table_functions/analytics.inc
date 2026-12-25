@@ -158,16 +158,17 @@ static unique_ptr<TableRef> PortfolioRiskTableBindReplace(ClientContext &context
 	    "), __finance_vector AS ("
 	    "  SELECT list(w.weight ORDER BY l.idx) AS w FROM __finance_labels l JOIN __finance_weights w USING (label)"
 	    "), __finance_risk AS ("
-	    "  SELECT unnest(m.labels) AS label, unnest(list_transform(m.matrix, lambda x, i: x[i])) AS variance, "
-	    "    unnest(fin_marginal_risk(w, m.matrix)) / nullif(fin_portfolio_vol(w, m.matrix), 0) AS marginal_vol "
+	    "  SELECT unnest(m.labels) AS label, unnest(list_transform(m.matrix, lambda x, i: "
+	    "    CASE WHEN list_count(x) = len(x) THEN x[i] END)) AS variance, "
+	    "    fin_portfolio_vol(w, m.matrix) AS vol, unnest(fin_marginal_risk(w, m.matrix)) / nullif(vol, 0) AS marginal_vol "
 	    "  FROM __finance_cov, __finance_vector"
 	    ") "
 	    "SELECT asset AS %s, weight AS %s, CASE WHEN weight <> 0 AND variance IS NULL THEN "
 	    "    error('fin_portfolio_risk_table: covariance is undefined for asset ' || label || ' (needs finite returns, "
 	    "unique (date, asset) rows and at least two dates shared with every other held asset)') "
 	    "    ELSE sqrt(variance * %s) END AS volatility, marginal_vol * sqrt(%s) AS marginal_vol, "
-	    "  coalesce(weight * marginal_vol, 0.0) * sqrt(%s) AS component_vol, "
-	    "  coalesce(weight * marginal_vol, 0.0) / nullif(fsum(weight * marginal_vol) OVER (), 0) AS risk_share "
+	    "  CASE WHEN weight = 0 OR vol = 0 THEN 0.0 ELSE weight * marginal_vol END * sqrt(%s) AS component_vol, "
+	    "  CASE WHEN weight = 0 THEN 0.0 ELSE weight * marginal_vol END / nullif(fsum(weight * marginal_vol) OVER (), 0) AS risk_share "
 	    "FROM __finance_weights LEFT JOIN __finance_risk USING (label) ORDER BY asset",
 	    asset, asset, asset, weight, weights_table, asset, date, returns_asset, ret, returns_table, returns_asset, ret,
 	    asset, weight, DoubleLiteral(annualization), DoubleLiteral(annualization), DoubleLiteral(annualization));
