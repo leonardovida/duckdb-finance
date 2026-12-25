@@ -20,7 +20,7 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 394 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 416 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.
@@ -94,7 +94,7 @@ function is called.
 
 | Kind | Count | Call shape | Notes |
 |---|---|---|---|
-| `scalar` | 127 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
+| `scalar` | 149 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
 | `aggregate` | 100 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
 | `macro` | 134 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
 | `table` | 33 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
@@ -200,8 +200,13 @@ the result.
 | Option price and Greeks | `fin_bsm_all` for a live European option, `fin_bsm_price` at expiry or zero volatility, `fin_black76_price` for futures, `fin_bachelier_price` for normal vol, `fin_binomial_price` for American exercise |
 | Implied volatility | `fin_bsm_implied_vol`, `fin_black76_implied_vol`, `fin_bachelier_implied_vol` |
 | Discounting and cash flows | `fin_npv(rate, cashflows)` starts at time zero. Use `fin_irr` for equal periods. `fin_xirr` nets flows by date and annualizes on ACT/365F. Fewer than two dates with a nonzero balance give `NULL`. |
-| Bonds | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity`, `fin_dv01` |
-| Curve | `fin_bootstrap_curve`, `fin_interpolate_curve`, `fin_curve_zero_rate`, `fin_curve_discount_factor` |
+| Bonds with settlement and maturity dates | `fin_bond_price_dates`, `fin_bond_ytm_dates`, `fin_bond_analytics`, `fin_bond_cashflows` |
+| Bonds with a maturity in years, rounded to whole coupon periods | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity`, `fin_dv01` |
+| Bonds on a zero curve | `fin_bond_price_curve`, `fin_z_spread`, `fin_key_rate_durations` |
+| Loans | `fin_annuity_payment`, `fin_annuity_rate`, `fin_annuity_periods`, `fin_loan_balance`, `fin_loan_schedule` |
+| Company valuation and deals | `fin_dcf`, `fin_wacc`, `fin_unlever_beta`, `fin_relever_beta`, `fin_diluted_shares`, `fin_accretion_dilution` |
+| Credit | `fin_merton_credit`, `fin_default_probability`, `fin_altman_z` |
+| Curve | `fin_bootstrap_curve`, `fin_interpolate_curve`, `fin_curve_zero_rate`, `fin_curve_discount_factor`, `fin_nelson_siegel` |
 | Day counts and calendars | `fin_yearfrac`, `fin_is_business_day`, `fin_next_business_day`, `fin_prev_business_day`, `fin_business_days_between`, `fin_calendar` |
 | Portfolio math on lists | `fin_portfolio_return`, `fin_portfolio_vol`, `fin_portfolio_sharpe` |
 | Portfolio weights | `fin_min_variance_weights`, `fin_max_sharpe_weights`, `fin_risk_parity_weights`, `fin_inverse_vol_weights`, `fin_efficient_frontier` |

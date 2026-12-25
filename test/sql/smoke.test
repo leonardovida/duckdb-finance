@@ -574,6 +574,21 @@ SELECT fin_annuity_payment(0.05, 10, 100, 0, 'middle')
 fin_annuity_payment: unknown annuity payment timing 'middle'
 
 statement error
+SELECT fin_dcf([10.0], 0.1, terminal_growth := 0.02, terminal_value := 5.0)
+----
+fin_dcf: give either terminal_growth or terminal_value, not both
+
+statement error
+SELECT fin_altman_z(1, 1, 1, 1, 1, 1, 1, 'bank')
+----
+fin_altman_z: unknown Altman model 'bank'
+
+statement error
+SELECT fin_bond_ytm_dates(98.5, 0.05, DATE '2026-04-01', DATE '2031-08-15', 2, 100.0, 'ACT/999')
+----
+fin_bond_ytm_dates: unknown day-count convention 'ACT/999'
+
+statement error
 SELECT fin_bond_duration(0.05, 0.05, 10, 2, 100.0, 'effective')
 ----
 fin_bond_duration: unknown bond duration kind 'effective'
