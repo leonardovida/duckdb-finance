@@ -34,6 +34,7 @@ namespace {
 #include "scalar/rates.inc"
 #include "scalar/bonds.inc"
 #include "scalar/options.inc"
+#include "scalar/american.inc"
 #include "scalar/corporate.inc"
 #include "scalar/market_data.inc"
 #include "portfolio_qp.inc"

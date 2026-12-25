@@ -2345,6 +2345,11 @@ struct PreparedInputs {
 	}
 };
 
+//! A trailing argument that shorter overloads leave out.
+static double OptionalDouble(const PreparedInputs &input, idx_t column, idx_t row, double default_value) {
+	return column < input.formats.size() ? input.GetDouble(column, row) : default_value;
+}
+
 //! Small cache of parsed string values (a few distinct values per column, e.g. 'call' / 'put').
 template <class T>
 struct ParsedStringCache {

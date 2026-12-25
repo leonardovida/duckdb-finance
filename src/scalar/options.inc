@@ -15,10 +15,10 @@ public:
 		                                            : Layout::NO_KIND;
 	}
 
-	OptionReader(DataChunk &args, const string &purpose)
+	OptionReader(DataChunk &args, const string &purpose, ExerciseStyle exercise_style = ExerciseStyle::EUROPEAN)
 	    : layout(DetectLayout(args)),
 	      kind(args, layout == Layout::KIND ? 0 : DConstants::INVALID_INDEX, ParseCallKind, true),
-	      purpose_name(purpose) {
+	      purpose_name(purpose), exercise(exercise_style) {
 		if (layout == Layout::SPEC) {
 			auto &children = StructVector::GetEntries(args.data[0]);
 			if (children.size() != spec_children.size()) {
@@ -55,12 +55,17 @@ public:
 		}
 		out.call = SpecString(0, row, call_cache, [](const string &s) { return ParseCallKind(s) ? 1 : 0; }) == 1;
 		SpecString(7, row, exercise_cache, [&](const string &s) {
-			if (ParseExerciseStyleEnum(s) != ExerciseStyle::EUROPEAN) {
-				throw InvalidInputException("option spec exercise '%s' is not supported by %s; BSM prices European "
-				                            "exercise only (use fin_binomial_price for American options)",
+			if (ParseExerciseStyleEnum(s) == exercise) {
+				return 1;
+			}
+			if (exercise == ExerciseStyle::AMERICAN) {
+				throw InvalidInputException("option spec exercise '%s' is not supported by %s; build the spec with "
+				                            "exercise := 'american'",
 				                            s, purpose_name);
 			}
-			return 1;
+			throw InvalidInputException("option spec exercise '%s' is not supported by %s; BSM prices European "
+			                            "exercise only (use the fin_american_* functions for American options)",
+			                            s, purpose_name);
 		});
 		SpecString(8, row, model_cache, [&](const string &s) {
 			auto normalized = NormalizeCompact(s);
@@ -99,6 +104,7 @@ public:
 private:
 	ConfigArg<bool> kind;
 	string purpose_name;
+	ExerciseStyle exercise;
 	idx_t column_count = 0;
 	array<UnifiedVectorFormat, 9> spec_children;
 	ParsedStringCache<int> call_cache, exercise_cache, model_cache;

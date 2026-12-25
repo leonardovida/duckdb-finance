@@ -52,6 +52,8 @@ FROM range({rows}) z(i);
         "black76_iv": "SELECT fsum(fin_black76_implied_vol(kind,black,s,k,t,r)) result FROM quotes",
         "bachelier_iv": "SELECT fsum(fin_bachelier_implied_vol(kind,normal,s-100,k-100,t,r)) result FROM quotes",
         "binomial_default": f"SELECT fsum(fin_binomial_price(kind,s,k,t,r,v)) result FROM (SELECT * FROM options LIMIT {trees})",
+        "american_price": f"SELECT fsum(fin_american_price(kind,s,k,t,r,v)) result FROM (SELECT * FROM options LIMIT {trees})",
+        "american_iv": f"SELECT fsum(fin_american_implied_vol(kind,bsm+.5,s,k,t,r)) result FROM (SELECT * FROM quotes WHERE bsm > .01 LIMIT {trees})",
         "bond_risk_600_periods": "SELECT fsum(fin_bond_duration(coupon,ytm,300)) duration, fsum(fin_bond_convexity(coupon,ytm,300)) convexity FROM bonds",
         "bond_analytics_dates": "SELECT fsum(a.dirty_price) price, fsum(a.dv01) dv01 FROM (SELECT fin_bond_analytics(coupon,ytm,DATE '2026-03-10',DATE '2036-02-15') a FROM bonds)",
         "bond_ytm_dates": "SELECT fsum(fin_bond_ytm_dates(95+coupon,coupon,DATE '2026-03-10',DATE '2036-02-15')) result FROM bonds",
