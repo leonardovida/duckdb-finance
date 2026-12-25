@@ -131,7 +131,7 @@ struct TreynorOperation : public BetaRatioBase {
 	template <class T, class STATE>
 	static void Finalize(STATE &state, T &target, AggregateFinalizeData &finalize_data) {
 		const auto beta = state.invalid ? 0.0 : Beta(state);
-		SetResult(beta == 0.0 ? std::numeric_limits<double>::quiet_NaN()
+		SetResult(beta == 0.0 || !std::isfinite(beta) ? std::numeric_limits<double>::quiet_NaN()
 		                      : state.excess_y.Value() / state.excess_count / beta,
 		          target, finalize_data);
 	}
@@ -210,7 +210,7 @@ struct InformationRatioOperation : public RatioMomentsBase {
 	template <class T, class STATE>
 	static void Finalize(STATE &state, T &target, AggregateFinalizeData &finalize_data) {
 		const auto &moments = state.moments;
-		if (state.invalid || moments.count < 2.0 || !(moments.m2 > 0.0)) {
+		if (state.invalid || moments.count < 2.0 || !(moments.m2 > 0.0) || !std::isfinite(moments.m2)) {
 			finalize_data.ReturnNull();
 			return;
 		}
@@ -237,7 +237,9 @@ struct SampleVarianceOperation : public RatioMomentsBase {
 			finalize_data.ReturnNull();
 			return;
 		}
-		SetResult(std::max(0.0, moments.m2) / (moments.count - state.ddof.value), target, finalize_data);
+		// Rounding can leave m2 just below zero, but an overflowed m2 must give NULL.
+		const auto m2 = std::isfinite(moments.m2) ? std::max(0.0, moments.m2) : moments.m2;
+		SetResult(m2 / (moments.count - state.ddof.value), target, finalize_data);
 	}
 };
 
@@ -337,7 +339,7 @@ struct GainLossOperation : public GainLossBase {
 			break;
 		case GainLossKind::PAYOFF:
 			// Without a gain 0 / 0 gives NULL.
-			SetRatio(state, state.gains.Value() / state.gain_count * state.loss_count, losses, target, finalize_data);
+			SetRatio(state, state.gains.Value() / state.gain_count, losses / state.loss_count, target, finalize_data);
 			break;
 		default:
 			SetRatio(state, state.total.Value(), losses, target, finalize_data);

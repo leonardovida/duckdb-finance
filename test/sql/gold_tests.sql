@@ -5656,3 +5656,12 @@ FROM fin_portfolio_risk_table('(FROM (VALUES (''A05'', 0.2), (''ZZZ'', 0), (''A0
   (SELECT fin_volatility(r, 12) AS a03 FROM wide_panel WHERE asset = 'A03');
 SELECT assert_eq('omega ratio with a non-finite return and a NULL threshold', fin_omega_ratio(r, q), NULL)
 FROM (VALUES ('inf'::DOUBLE, NULL), (0.1, 0.0), (-0.05, 0.0)) t(r, q);
+SELECT
+  assert_eq('stable variance overflow', fin_stable_var(r), NULL),
+  assert_eq('stable stddev overflow', fin_stable_stddev(r), NULL),
+  assert_eq('information ratio overflow', fin_information_ratio(r, b), NULL),
+  assert_eq('stable variance of a constant', fin_stable_var(b), 0.0)
+FROM (VALUES (1e308, 0.1), (-1e308, 0.1), (0.0, 0.1)) t(r, b);
+SELECT assert_near('payoff ratio near the double limit', fin_payoff_ratio(r) / 2e153, 1.0, 1e-12)
+FROM (VALUES (1e308), (-1e155), (-1.0)) t(r);
+SELECT assert_eq('stable variance overflow of two values', fin_stable_var(r), NULL) FROM (VALUES (1.7e308), (-1.7e308)) t(r);
