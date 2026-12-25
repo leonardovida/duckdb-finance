@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
@@ -37,6 +38,7 @@ namespace {
 #include "scalar/options.inc"
 #include "scalar/american.inc"
 #include "scalar/corporate.inc"
+#include "scalar/exotics.inc"
 #include "scalar/market_data.inc"
 #include "portfolio_qp.inc"
 #include "scalar/portfolio_optimizers.inc"
