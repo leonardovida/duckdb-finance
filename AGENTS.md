@@ -1,7 +1,7 @@
 # AGENTS.md
 
 This repository is an out-of-tree DuckDB extension named `finance`. It
-registers 384 SQL functions, all named `fin_*`, and targets DuckDB v2.0.1.
+registers 392 SQL functions, all named `fin_*`, and targets DuckDB v2.0.1.
 Work as a careful senior engineer: keep changes scoped, preserve existing user
 work, and verify behavior with DuckDB after edits.
 

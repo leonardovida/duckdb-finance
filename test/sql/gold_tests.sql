@@ -278,6 +278,91 @@ SELECT
   assert_near('bond convexity large period count', fin_bond_convexity(0, 0, 25000, 2), 50000.0 * 50001.0 / 4.0, 1e-6),
   assert_near('bond convexity large frequency', fin_bond_convexity(0, 0, 0.00002, 50000), 2.0 / 2500000000.0, 1e-18);
 
+-- Bonds between dates. The first two references are the documented examples of the spreadsheet functions PRICE and YIELD.
+SELECT
+  assert_near('bond dates spreadsheet price', fin_bond_price_dates(0.0575, 0.065, DATE '2008-02-15', DATE '2017-11-15', 2, 100, '30U/360'), 94.63436162132209, 1e-10),
+  assert_near('bond dates spreadsheet yield', fin_bond_ytm_dates(95.04287, 0.0575, DATE '2008-02-15', DATE '2016-11-15', 2, 100, '30U/360'), 0.065, 1e-8),
+  assert_near('bond dates on a coupon date', fin_bond_price_dates(0.05, 0.04, DATE '2026-02-15', DATE '2031-02-15'), fin_bond_price(0.05, 0.04, 5), 1e-11),
+  assert_near('bond dates timestamp', fin_bond_price_dates(0.05, 0.04, TIMESTAMP '2026-02-15 17:00', DATE '2031-02-15'), fin_bond_price(0.05, 0.04, 5), 1e-11),
+  assert_near('bond dates final period simple interest', fin_bond_price_dates(0.06, 0.05, DATE '2026-04-01', DATE '2026-07-01'), 103 / (1 + 0.025 * 91 / 181) - 3 * 90 / 181.0, 1e-11),
+  assert_near('bond dates final period yield', fin_bond_ytm_dates(fin_bond_price_dates(0.06, 0.05, DATE '2026-04-01', DATE '2026-07-01'), 0.06, DATE '2026-04-01', DATE '2026-07-01'), 0.05, 1e-13),
+  assert_eq('bond dates matured', fin_bond_price_dates(0.05, 0.04, DATE '2031-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates frequency', fin_bond_price_dates(0.05, 0.04, DATE '2026-02-15', DATE '2031-02-15', 5), NULL),
+  assert_eq('bond dates infinite', fin_bond_price_dates(0.05, 0.04, DATE '-infinity', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates null', fin_bond_price_dates(0.05, NULL, DATE '2026-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates yield below -100% per period', fin_bond_price_dates(0.05, -2.0, DATE '2026-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates non-positive price', fin_bond_ytm_dates(0, 0.05, DATE '2026-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates negative coupon yield', fin_bond_ytm_dates(90, -0.05, DATE '2026-02-15', DATE '2031-02-15'), NULL);
+
+-- Every measure reconciles to the listed cash flows; durations and convexity also to finite differences of the price.
+WITH bonds AS (
+  SELECT i, (i % 9)::DOUBLE / 100 AS coupon, -0.005 + (i % 13)::DOUBLE / 100 AS ytm,
+         DATE '2026-01-31' + (i * 7 % 370)::INTEGER AS settle,
+         CASE i % 3 WHEN 0 THEN DATE '2028-02-29' WHEN 1 THEN DATE '2033-08-31' ELSE DATE '2041-05-30' END AS maturity,
+         [1, 2, 4, 12][1 + i % 4] AS freq
+  FROM range(300) t(i)
+), analytics AS (
+  SELECT *, fin_bond_analytics(coupon, ytm, settle, maturity, freq) AS a, fin_bond_cashflows(coupon, settle, maturity, freq) AS cf
+  FROM bonds
+), flows AS (
+  SELECT i, unnest(cf) AS flow, generate_subscripts(cf, 1) - 1 +
+         ((a).next_coupon - settle) / ((a).next_coupon - (a).previous_coupon) AS periods, freq, ytm
+  FROM analytics
+), sums AS (
+  SELECT i, fsum((flow).amount * pow(1 + ytm / freq, -periods)) AS dirty,
+         fsum(periods / freq * (flow).amount * pow(1 + ytm / freq, -periods)) AS weighted
+  FROM flows GROUP BY i
+)
+SELECT
+  assert_true('bond analytics cashflow oracle', bool_and(coalesce(abs((a).dirty_price - dirty) < 1e-9 AND abs((a).macaulay_duration - weighted / dirty) < 1e-10, false))),
+  assert_true('bond analytics clean price', bool_and((a).clean_price = fin_bond_price_dates(coupon, ytm, settle, maturity, freq) AND abs((a).clean_price + (a).accrued_interest - (a).dirty_price) < 1e-12)),
+  assert_true('bond analytics ytm round trip', bool_and(coalesce(abs(fin_bond_ytm_dates((a).clean_price, coupon, settle, maturity, freq) - ytm) < 1e-11, false))),
+  assert_true('bond analytics modified duration', bool_and(abs((a).modified_duration - (fin_bond_price_dates(coupon, ytm - 1e-5, settle, maturity, freq) - fin_bond_price_dates(coupon, ytm + 1e-5, settle, maturity, freq)) / 2e-5 / dirty) < 1e-6)),
+  assert_true('bond analytics convexity', bool_and(abs((a).convexity / ((fin_bond_price_dates(coupon, ytm - 1e-3, settle, maturity, freq) + fin_bond_price_dates(coupon, ytm + 1e-3, settle, maturity, freq) - 2 * (a).clean_price) / 1e-6 / dirty) - 1) < 1e-3)),
+  assert_true('bond analytics dv01', bool_and(abs((a).dv01 - (a).modified_duration * dirty / 10000) < 1e-12)),
+  assert_true('bond cashflow schedule', bool_and(len(cf) = (a).coupons_remaining AND (cf[1]).date = (a).next_coupon AND (cf[-1]).date = maturity AND (cf[-1]).principal = 100))
+FROM analytics JOIN sums USING (i);
+
+SELECT
+  assert_eq('bond schedule keeps month ends', list_transform(fin_bond_cashflows(0.05, DATE '2026-09-01', DATE '2028-02-29'), lambda f: f.date), [DATE '2027-02-28', DATE '2027-08-31', DATE '2028-02-29']),
+  assert_eq('bond schedule clips short months', list_transform(fin_bond_cashflows(0.05, DATE '2026-09-01', DATE '2027-08-30'), lambda f: f.date), [DATE '2027-02-28', DATE '2027-08-30']),
+  assert_eq('bond cashflows matured', fin_bond_cashflows(0.05, DATE '2028-02-29', DATE '2028-02-29'), NULL),
+  assert_eq('bond cashflows too many coupons', fin_bond_cashflows(0.05, DATE '2020-01-01', DATE '500000-01-01'), NULL),
+  assert_eq('bond cashflows null', fin_bond_cashflows(NULL, DATE '2026-09-01', DATE '2028-02-29'), NULL),
+  assert_eq('bond analytics null', fin_bond_analytics(0.05, 0.04, NULL, DATE '2028-02-29'), NULL);
+
+-- Curve pricing. On a flat curve the bond has one continuously compounded yield.
+WITH curve AS (SELECT [1.0, 2.0, 5.0, 10.0] AS t, [0.035, 0.036, 0.038, 0.04] AS z),
+cases AS (
+  SELECT i, (i % 7)::DOUBLE / 100 AS coupon, 0.25 + i * 0.13 AS maturity, (i % 5) * 0.004 - 0.005 AS spread, t, z,
+         fin_bond_price_curve(coupon, maturity, t, z, spread) AS price
+  FROM range(100) r(i), curve
+)
+SELECT
+  assert_true('z spread round trip', bool_and(coalesce(abs(fin_z_spread(price, coupon, maturity, t, z) - spread) < 1e-12, false))),
+  assert_true('key rate durations sum to parallel duration', bool_and(coalesce(abs(list_sum(fin_key_rate_durations(coupon, maturity, t, z, spread))
+    - (fin_bond_price_curve(coupon, maturity, t, z, spread - 1e-5) - fin_bond_price_curve(coupon, maturity, t, z, spread + 1e-5)) / 2e-5 / price) < 1e-6, false))),
+  assert_true('key rate durations second node', bool_and(coalesce(abs(fin_key_rate_durations(coupon, maturity, t, z, spread)[2]
+    - (fin_bond_price_curve(coupon, maturity, t, [0.035, 0.036 - 1e-5, 0.038, 0.04], spread) - fin_bond_price_curve(coupon, maturity, t, [0.035, 0.036 + 1e-5, 0.038, 0.04], spread)) / 2e-5 / price) < 1e-6, false)))
+FROM cases;
+SELECT
+  assert_near('curve bond flat', fin_bond_price_curve(0.05, 5, [1.0], [2 * ln(1.02)]), fin_bond_price(0.05, 0.04, 5), 1e-11),
+  assert_near('curve bond stub', fin_bond_price_curve(0.04, 0.75, [1.0], [0.03]), 2 * exp(-0.03 * 0.25) + 102 * exp(-0.03 * 0.75), 1e-11),
+  assert_eq('curve bond bad curve', fin_bond_price_curve(0.05, 5, [2.0, 1.0], [0.03, 0.04]), NULL),
+  assert_eq('curve bond null node', fin_bond_price_curve(0.05, 5, [1.0, 2.0], [0.03, NULL]), NULL),
+  assert_eq('z spread non-positive price', fin_z_spread(-1, 0.05, 5, [1.0], [0.03]), NULL),
+  assert_near('z spread distressed', fin_z_spread(fin_bond_price_curve(0.05, 5, [1.0], [0.03], 3.0), 0.05, 5, [1.0], [0.03]), 3.0, 1e-11),
+  assert_eq('key rate durations empty curve', fin_key_rate_durations(0.05, 5, [], []), NULL),
+  assert_eq('key rate durations maturity', fin_key_rate_durations(0.05, 0, [1.0], [0.03]), NULL),
+  assert_near('nelson siegel short end', fin_nelson_siegel(0, 0.04, -0.01, -0.005, 1.8), 0.03, 1e-15),
+  assert_near('nelson siegel long end', fin_nelson_siegel(1e9, 0.04, -0.01, -0.005, 1.8, 0.01, 9), 0.04, 1e-9),
+  assert_near('nelson siegel', fin_nelson_siegel(1.8, 0.04, -0.01, -0.005, 1.8), 0.04 - 0.01 * (1 - exp(-1)) - 0.005 * (1 - 2 * exp(-1)), 1e-15),
+  assert_near('svensson second hump', fin_nelson_siegel(9, 0, 0, 0, 1.8, 0.01, 9), 0.01 * (1 - 2 * exp(-1)), 1e-15),
+  assert_eq('nelson siegel tau', fin_nelson_siegel(1, 0.04, -0.01, -0.005, 0), NULL);
+-- Rows with different curves in one chunk.
+SELECT assert_near('curve bond per-row curves', fsum(fin_bond_price_curve(0, i, [1.0], [i::DOUBLE / 100])), fsum(100 * exp(-i * i::DOUBLE / 100)), 1e-9)
+FROM range(1, 9) t(i);
+
 SELECT
   assert_eq('business null offset', fin_next_business_day(DATE '2026-05-08', 'weekday', NULL), NULL),
   assert_eq('business infinite date', fin_next_business_day(DATE 'infinity'), NULL),

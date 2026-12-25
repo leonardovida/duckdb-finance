@@ -446,6 +446,12 @@ SELECT fin_accrued_interest(DATE '2026-04-01', DATE '2026-01-01', DATE '2026-07-
 -- fin_annuity_payment(rate, periods, present_value, future_value := 0, timing := 'end')
 SELECT fin_annuity_payment(0.05 / 12, 360.0, 300000.0, 0.0, 'end') AS monthly_payment;
 
+-- fin_bond_analytics(coupon_rate, ytm, settlement_date, maturity_date, frequency := 2, face := 100, day_count := 'ACT/ACT ICMA')
+SELECT unnest(fin_bond_analytics(0.045, 0.0425, DATE '2026-03-10', DATE '2036-02-15'));
+
+-- fin_bond_cashflows(coupon_rate, settlement_date, maturity_date, frequency := 2, face := 100)
+SELECT unnest(fin_bond_cashflows(0.045, DATE '2026-03-10', DATE '2028-02-15', face := 1000000), recursive := true);
+
 -- fin_bond_convexity(coupon_rate, ytm, maturity, frequency := 2, face := 100)
 SELECT fin_bond_convexity(0.05, 0.04, 5.0, 2, 100.0) AS convexity;
 
@@ -455,8 +461,17 @@ SELECT fin_bond_duration(0.05, 0.04, 5.0, 2, 100.0, 'modified') AS modified_dura
 -- fin_bond_price(coupon_rate, ytm, maturity, frequency := 2, face := 100)
 SELECT fin_bond_price(0.05, 0.04, 5.0, 2, 100.0) AS price;
 
+-- fin_bond_price_curve(coupon_rate, maturity, maturities, zero_rates, spread := 0, frequency := 2, face := 100)
+SELECT fin_bond_price_curve(0.05, 5.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.036, 0.038, 0.04], spread := 0.0125) AS dirty_price;
+
+-- fin_bond_price_dates(coupon_rate, ytm, settlement_date, maturity_date, frequency := 2, face := 100, day_count := 'ACT/ACT ICMA')
+SELECT fin_bond_price_dates(0.0575, 0.065, DATE '2008-02-15', DATE '2017-11-15', day_count := '30U/360') AS clean_price;
+
 -- fin_bond_ytm(price, coupon_rate, maturity, frequency := 2, face := 100)
 SELECT fin_bond_ytm(104.49, 0.05, 5.0, 2, 100.0) AS ytm;
+
+-- fin_bond_ytm_dates(clean_price, coupon_rate, settlement_date, maturity_date, frequency := 2, face := 100, day_count := 'ACT/ACT ICMA')
+SELECT fin_bond_ytm_dates(95.04287, 0.0575, DATE '2008-02-15', DATE '2016-11-15', day_count := '30U/360') AS ytm;
 
 -- fin_cashflow_spec
 SELECT fin_cashflow_spec(1000.0, DATE '2026-06-30', 'usd') AS cashflow;
@@ -482,8 +497,15 @@ SELECT fin_interpolate_curve([0.5, 1.0, 2.0], [0.04, 0.045, 0.05], 1.5) AS value
 -- fin_irr(cashflows, guess := 0.1)
 SELECT fin_irr([-100.0, 60.0, 60.0]) AS irr;
 
+-- fin_key_rate_durations(coupon_rate, maturity, maturities, zero_rates, spread := 0, frequency := 2, face := 100)
+SELECT fin_key_rate_durations(0.05, 7.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.036, 0.038, 0.04]) AS key_rate_durations;
+
 -- fin_mirr(cashflows, finance_rate, reinvest_rate)
 SELECT fin_mirr([-100.0, 60.0, 60.0], 0.1, 0.05) AS mirr;
+
+-- fin_nelson_siegel(t, beta0, beta1, beta2, tau1, beta3 := 0, tau2 := 1)
+SELECT t, fin_nelson_siegel(t, 0.04, -0.01, -0.005, 1.8, beta3 := 0.01, tau2 := 9.0) AS zero_rate
+FROM (VALUES (0.5), (2.0), (10.0)) maturities(t);
 
 -- fin_npv(rate, cashflows)
 -- fin_npv(cashflows, times, rate, compounding := 'annual')
@@ -506,6 +528,9 @@ SELECT fin_xirr([-100.0, 50.0, 60.0], [DATE '2026-01-01', DATE '2026-07-01', DAT
 
 -- fin_yearfrac(start_date, end_date, day_count := 'ACT/365F')
 SELECT fin_yearfrac(DATE '2026-01-15', DATE '2026-07-15', '30/360') AS year_fraction;
+
+-- fin_z_spread(price, coupon_rate, maturity, maturities, zero_rates, frequency := 2, face := 100)
+SELECT fin_bps(fin_z_spread(99.5, 0.05, 5.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.036, 0.038, 0.04])) AS z_spread_bps;
 
 -- fin_asian_geometric_price(spec)
 -- fin_asian_geometric_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)

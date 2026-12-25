@@ -86,6 +86,54 @@ SELECT
   fin_bond_convexity(0.05, 0.04, 5.0, 2, 100.0) AS convexity;
 ```
 
+For a bond with real dates, solve the yield from the quoted clean price and read
+every risk measure from one call. Values are per 100 of face:
+
+```sql
+WITH holdings(bond, face, coupon, maturity, clean_price) AS (
+  VALUES ('T 4.5 2036', 5000000, 0.045, DATE '2036-02-15', 101.9),
+         ('T 3.75 2029', 8000000, 0.0375, DATE '2029-06-30', 99.4)
+), priced AS (
+  SELECT *, fin_bond_ytm_dates(clean_price, coupon, DATE '2026-03-10', maturity) AS ytm,
+         fin_bond_analytics(coupon, ytm, DATE '2026-03-10', maturity) AS a
+  FROM holdings
+)
+SELECT bond, round(ytm, 5) AS ytm,
+       round(face / 100 * (a).dirty_price, 2) AS market_value,
+       round(face / 100 * (a).dv01, 2) AS dv01
+FROM priced;
+```
+
+`fin_bond_cashflows` turns the same columns into a cash ladder:
+
+```sql
+WITH holdings(face, coupon, maturity) AS (
+  VALUES (5000000, 0.045, DATE '2036-02-15'), (8000000, 0.0375, DATE '2029-06-30')
+), flows AS (
+  SELECT unnest(fin_bond_cashflows(coupon, DATE '2026-03-10', maturity, face := face)) AS flow
+  FROM holdings
+)
+SELECT year((flow).date) AS year, sum((flow).coupon) AS coupons, sum((flow).principal) AS principal
+FROM flows
+GROUP BY year
+ORDER BY year;
+```
+
+Measure credit bonds against a zero curve with a Z-spread, and see which part of
+the curve they are exposed to:
+
+```sql
+WITH curve AS (
+  SELECT [1.0, 2.0, 5.0, 10.0] AS tenors, [0.035, 0.036, 0.038, 0.04] AS zeros
+), spreads AS (
+  SELECT tenors, zeros, fin_z_spread(97.25, 0.055, 7.0, tenors, zeros) AS z_spread
+  FROM curve
+)
+SELECT round(fin_bps(z_spread), 1) AS z_spread_bps,
+       fin_key_rate_durations(0.055, 7.0, tenors, zeros, z_spread) AS key_rate_durations
+FROM spreads;
+```
+
 Inputs are caller-owned. The extension does not fetch curves or infer day-count
 rules unless the function explicitly accepts that convention.
 
@@ -236,5 +284,6 @@ FROM fin_normalize_option_chain(
 | Aggregate total performance | `fin_total_return` | Takes return rows. |
 | Option PV and basic Greeks | `fin_option_spec` with `fin_bsm_price`, `fin_bsm_delta`, `fin_bsm_gamma`, `fin_bsm_vega` | Prefer specs when a workflow reuses the same option inputs across multiple functions. |
 | Implied volatility | `fin_bsm_implied_vol`, `fin_black76_implied_vol`, `fin_bachelier_implied_vol` | Match the pricing model. |
-| Bond analytics | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity` | Caller owns coupon, yield, maturity, frequency, face. |
+| Bonds you hold or trade | `fin_bond_analytics`, `fin_bond_ytm_dates`, `fin_bond_cashflows` | Take settlement and maturity dates and handle accrued interest. |
+| Bond what-ifs without dates | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity` | Maturity in years, rounded to whole coupon periods. |
 | Portfolio frontier rows | `fin_efficient_frontier` | Table function, useful for examples and local diagnostics. |

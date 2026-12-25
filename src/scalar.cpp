@@ -31,6 +31,7 @@ namespace {
 #include "scalar/common.inc"
 #include "scalar/distributions.inc"
 #include "scalar/rates.inc"
+#include "scalar/bonds.inc"
 #include "scalar/options.inc"
 #include "scalar/market_data.inc"
 #include "portfolio_qp.inc"

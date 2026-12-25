@@ -53,6 +53,22 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	AddScalar(loader, "fin_bond_convexity", {number, number, number, bigint, number}, number, BondConvexityFunction);
 	AddScalar(loader, "fin_dv01", {number, number, number, bigint, number}, number, DV01Function);
 	AddDateScalar(loader, "fin_accrued_interest", {date, date, date, number, number, varchar}, number, AccruedInterestFunction);
+	AddDateScalar(loader, "fin_bond_price_dates", {number, number, date, date, bigint, number, varchar}, number,
+	              BondPriceDatesFunction);
+	AddDateScalar(loader, "fin_bond_ytm_dates", {number, number, date, date, bigint, number, varchar}, number,
+	              BondYTMDatesFunction);
+	AddDateScalar(loader, "fin_bond_analytics", {number, number, date, date, bigint, number, varchar},
+	              BondAnalyticsType(), BondAnalyticsFunction);
+	AddDateScalar(loader, "fin_bond_cashflows", {number, date, date, bigint, number}, BondCashflowsType(),
+	              BondCashflowsFunction);
+	AddScalar(loader, "fin_bond_price_curve", {number, number, numbers, numbers, number, bigint, number}, number,
+	          BondPriceCurveFunction);
+	AddScalar(loader, "fin_z_spread", {number, number, number, numbers, numbers, bigint, number}, number,
+	          ZSpreadFunction);
+	AddScalar(loader, "fin_key_rate_durations", {number, number, numbers, numbers, number, bigint, number}, numbers,
+	          KeyRateDurationsFunction);
+	AddScalar(loader, "fin_nelson_siegel", {number, number, number, number, number, number, number}, number,
+	          NelsonSiegelFunction);
 	ScalarFunctionSet npv(FinanceFunctionName("fin_npv"));
 	AddOverload(npv, {number, numbers}, number,
 	            [](DataChunk &args, ExpressionState &state, Vector &result) { CashflowListFunction(args, state, result, CashflowKind::NPV); });
