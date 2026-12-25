@@ -40,6 +40,8 @@ CREATE TEMP TABLE observations AS SELECT i,
        sin(i::DOUBLE)*.01+(i%13)::DOUBLE/10000 r,
        1+(i%5)::DOUBLE/10 w, 100+sin(i::DOUBLE)*5 px
 FROM range({rows}) z(i);
+CREATE TEMP TABLE panel AS SELECT d, a, (.005+.0001*(a%50))*sin(d*(a+2)*.37)+.003*(a%5)*cos(d*1.1) r
+FROM range(500) t(d), range(200) s(a);
 CREATE TEMP TABLE calendar_dates AS SELECT DATE '2026-01-01'+(i%365)::INTEGER d
 FROM range({rows}) z(i);
 """
@@ -76,6 +78,8 @@ FROM range({rows}) z(i);
         "ema": "SELECT fin_ema(px ORDER BY i) result FROM observations",
         "iv_percentile": "SELECT fin_iv_percentile(px ORDER BY i) result FROM observations",
         "ordered_risk": "SELECT fin_rsi(px ORDER BY i) rsi, fin_ewma_vol(r ORDER BY i) ewma, fin_max_drawdown(r ORDER BY i) drawdown FROM observations",
+        "cov_matrix_200_assets": "SELECT fin_cov_matrix(d,a,r).matrix[1][1] result FROM panel",
+        "min_variance_200_assets": "SELECT fsum(weight*weight) result FROM fin_portfolio_optimize_table('(SELECT * FROM panel)','a','d','r','min_variance')",
         "calendar": "SELECT sum(date_diff('day',d,fin_next_business_day(d,'weekday',1000))) result FROM calendar_dates",
         "curve_128_knots": "SELECT fsum(fin_curve_zero_rate(list_transform(range(1,129),lambda x: x/10.0),list_transform(range(1,129),lambda x: .03+.001*x),.1+(i%256)::DOUBLE*.05)) result FROM observations",
     }

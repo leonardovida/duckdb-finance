@@ -5631,3 +5631,32 @@ SELECT
 FROM (VALUES (1.0, TIMESTAMP '2020-01-01'), (3.0, 'infinity'::TIMESTAMP)) t(x, ts);
 SELECT assert_near('rate over a wide span', fin_rate(x, ts, 'day'), 2.0 / 142444575.0, 1e-20)
 FROM (VALUES (1.0, TIMESTAMP '-100000-01-01'), (3.0, TIMESTAMP '290000-01-01')) t(x, ts);
+
+-- Covariance of assets with full history and of assets with gaps, each against covar_samp over the shared dates.
+CREATE TEMP TABLE cov_panel AS
+SELECT d, printf('A%02d', a) AS asset, 0.01 * sin(d * (a + 1) * 0.7) + 0.004 * cos(d * 1.3) AS r
+FROM range(61) t(d), range(9) s(a)
+WHERE a % 3 <> 1 OR (d + a) % 5 <> 0;
+SELECT assert_eq('cov matrix pairs with and without gaps', count(*) FILTER (WHERE NOT ok), 0),
+       assert_eq('cov matrix pair count', count(*), 81)
+FROM (
+  SELECT abs(any_value(m.matrix[list_position(m.labels, x.asset)][list_position(m.labels, y.asset)]) - covar_samp(x.r, y.r)) <= 1e-17 AS ok
+  FROM cov_panel x JOIN cov_panel y USING (d), (SELECT fin_cov_matrix(d, asset, r) AS m FROM cov_panel)
+  GROUP BY x.asset, y.asset);
+
+-- Long-only minimum variance on 60 assets: held assets share one marginal risk and the others have a higher one.
+CREATE TEMP TABLE wide_panel AS
+SELECT d, printf('A%02d', a) AS asset, (0.005 + 0.0002 * a) * sin(d * (a + 2) * 0.37) + 0.003 * (a % 5) * cos(d * 1.1) AS r
+FROM range(150) t(d), range(60) s(a);
+SELECT
+  assert_near('wide min variance sums to one', list_sum(w), 1.0, 1e-12),
+  assert_true('wide min variance is long only', list_min(w) >= 0 AND len(list_filter(w, lambda x: x = 0)) > 0),
+  assert_true('wide min variance is optimal', list_bool_and(list_transform(list_zip(w, mr), lambda p: CASE WHEN p[1] > 0 THEN abs(p[2] / v - 1) < 1e-9 ELSE p[2] / v > 1 - 1e-9 END))),
+  assert_true('wide min variance table matches the scalar', list_max(list_transform(list_zip(w, tw), lambda p: abs(p[1] - p[2]))) < 1e-12)
+FROM (SELECT w, tw, fin_matrix_vecmul(cov, w) AS mr, fin_portfolio_variance(w, cov) AS v
+      FROM (SELECT cov, fin_min_variance_weights(cov) AS w, (SELECT list(weight ORDER BY asset) FROM fin_portfolio_optimize_table('wide_panel', 'asset', 'd', 'r', 'min_variance')) AS tw
+            FROM (SELECT fin_cov_matrix(d, asset, r).matrix AS cov FROM wide_panel)));
+SELECT
+  assert_true('wide cov matrix is psd', fin_matrix_is_psd(cov)),
+  assert_eq('wide matrix with a negative direction is not psd', fin_matrix_is_psd(list_transform(cov, lambda row, i: list_transform(row, lambda x, j: CASE WHEN i = 60 AND j = 60 THEN -x ELSE x END))), false)
+FROM (SELECT fin_cov_matrix(d, asset, r).matrix AS cov FROM wide_panel);

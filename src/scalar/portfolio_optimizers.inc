@@ -8,7 +8,6 @@
 
 //! Cholesky factor (lower, row-major) of a symmetric matrix; false unless safely positive definite.
 static bool PortfolioCholesky(const vector<double> &a, idx_t n, vector<double> &l) {
-	l.assign(n * n, 0.0);
 	double scale = 0.0;
 	for (idx_t i = 0; i < n; i++) {
 		scale = std::max(scale, std::fabs(a[i * n + i]));
@@ -16,24 +15,8 @@ static bool PortfolioCholesky(const vector<double> &a, idx_t n, vector<double> &
 	if (!(scale > 0.0) || !std::isfinite(scale)) {
 		return false;
 	}
-	for (idx_t j = 0; j < n; j++) {
-		double diag = a[j * n + j];
-		for (idx_t p = 0; p < j; p++) {
-			diag -= l[j * n + p] * l[j * n + p];
-		}
-		if (!(diag > 1e-14 * scale)) {
-			return false;
-		}
-		l[j * n + j] = std::sqrt(diag);
-		for (idx_t i = j + 1; i < n; i++) {
-			double value = a[i * n + j];
-			for (idx_t p = 0; p < j; p++) {
-				value -= l[i * n + p] * l[j * n + p];
-			}
-			l[i * n + j] = value / l[j * n + j];
-		}
-	}
-	return true;
+	l = a;
+	return DenseCholeskyFactor(l, n, [&](idx_t) { return 1e-14 * scale; });
 }
 
 //! Solves L L^T x = b given the Cholesky factor.
@@ -57,49 +40,11 @@ static vector<double> PortfolioCholeskySolve(const vector<double> &l, idx_t n, c
 }
 
 //! Dense solve with partial pivoting; false for a (numerically) singular system.
-static bool PortfolioSolve(vector<double> a, vector<double> b, idx_t n, vector<double> &x) {
-	double scale = 0.0;
-	for (auto value : a) {
-		scale = std::max(scale, std::fabs(value));
-	}
-	if (!(scale > 0.0) || !std::isfinite(scale)) {
+static bool PortfolioSolve(vector<double> a, vector<double> b, vector<double> &x) {
+	if (!DenseSolve(a, b, 1e-13)) {
 		return false;
 	}
-	for (idx_t col = 0; col < n; col++) {
-		idx_t pivot = col;
-		for (idx_t row = col + 1; row < n; row++) {
-			if (std::fabs(a[row * n + col]) > std::fabs(a[pivot * n + col])) {
-				pivot = row;
-			}
-		}
-		if (!(std::fabs(a[pivot * n + col]) > 1e-13 * scale)) {
-			return false;
-		}
-		if (pivot != col) {
-			for (idx_t k = 0; k < n; k++) {
-				std::swap(a[col * n + k], a[pivot * n + k]);
-			}
-			std::swap(b[col], b[pivot]);
-		}
-		for (idx_t row = col + 1; row < n; row++) {
-			double factor = a[row * n + col] / a[col * n + col];
-			if (factor == 0.0) {
-				continue;
-			}
-			for (idx_t k = col; k < n; k++) {
-				a[row * n + k] -= factor * a[col * n + k];
-			}
-			b[row] -= factor * b[col];
-		}
-	}
-	x.assign(n, 0.0);
-	for (idx_t row = n; row-- > 0;) {
-		double sum = b[row];
-		for (idx_t k = row + 1; k < n; k++) {
-			sum -= a[row * n + k] * x[k];
-		}
-		x[row] = sum / a[row * n + row];
-	}
+	x = std::move(b);
 	return true;
 }
 
@@ -139,9 +84,10 @@ static bool PortfolioNonnegativeQP(const vector<double> &q, const vector<double>
 	vector<double> g(n), kkt, rhs, sol;
 	for (idx_t iteration = 0; iteration < max_iterations; iteration++) {
 		for (idx_t i = 0; i < n; i++) {
+			const auto row = q.data() + i * n;
 			double sum = -c[i];
 			for (idx_t j = 0; j < n; j++) {
-				sum += q[i * n + j] * y[j];
+				sum += row[j] * y.data()[j];
 			}
 			g[i] = sum;
 		}
@@ -167,7 +113,7 @@ static bool PortfolioNonnegativeQP(const vector<double> &q, const vector<double>
 			kkt[m * dim + r] = a[free_idx[r]];
 			rhs[r] = -g[free_idx[r]];
 		}
-		if (!PortfolioSolve(kkt, rhs, dim, sol)) {
+		if (!PortfolioSolve(kkt, rhs, sol)) {
 			return false;
 		}
 		const double nu = -sol[m];
@@ -279,7 +225,9 @@ static bool PortfolioMinVariance(const vector<double> &raw_cov, idx_t n, bool lo
 	if (feasible) {
 		return true;
 	}
-	w.assign(n, 1.0 / double(n));
+	if (!PortfolioClippedStart(cov, vector<double>(n, 1.0), n, w)) {
+		w.assign(n, 1.0 / double(n));
+	}
 	if (!PortfolioNonnegativeQP(cov, vector<double>(n, 0.0), vector<double>(n, 1.0), n, w)) {
 		return false;
 	}
@@ -330,8 +278,10 @@ static bool PortfolioMaxSharpe(const vector<double> &mu, const vector<double> &r
 		value /= best;
 	}
 	// min y'Sy s.t. (mu - rf)'y = 1, y >= 0; weights are y / sum(y).
-	w.assign(n, 0.0);
-	w[best_idx] = 1.0;
+	if (!PortfolioClippedStart(cov, excess, n, w)) {
+		w.assign(n, 0.0);
+		w[best_idx] = 1.0;
+	}
 	if (!PortfolioNonnegativeQP(cov, vector<double>(n, 0.0), excess, n, w)) {
 		return false;
 	}
@@ -445,7 +395,7 @@ static bool PortfolioBlackLitterman(const vector<double> &weights, const vector<
 		}
 	}
 	vector<double> z;
-	if (!PortfolioSolve(m, resid, k, z)) {
+	if (!PortfolioSolve(m, resid, z)) {
 		return false;
 	}
 	mu = pi;
