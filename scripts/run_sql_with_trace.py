@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -132,12 +133,22 @@ def profile_path(output: Path, index: int) -> Path:
     return Path(str(output) + ".d") / f"statement-{index:04d}.json"
 
 
-def run_prefix(args: argparse.Namespace, statements: list[str], count: int, *, trace: bool) -> int:
+DONE_MARKER = "duckdb-finance: finished statement "
+
+
+def last_finished_statement(output: str) -> int:
+    """The highest statement number that the shell confirmed, or 0."""
+    finished = re.findall(rf"^{re.escape(DONE_MARKER)}(\d+)\r?$", output, re.MULTILINE)
+    return max(map(int, finished), default=0)
+
+
+def run_prefix(args: argparse.Namespace, statements: list[str], count: int, *, trace: bool, output=None) -> int:
+    """Run the first `count` statements. `output` receives the results and a marker line after every statement."""
     stderr = None if trace else subprocess.DEVNULL
     process = subprocess.Popen(
         duckdb_cli(args.duckdb),
         stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL if output is None else output,
         stderr=stderr,
         text=True,
     )
@@ -159,6 +170,8 @@ def run_prefix(args: argparse.Namespace, statements: list[str], count: int, *, t
                     flush=True,
                 )
             process.stdin.write(statement + "\n")
+            if output is not None and statement.endswith(";"):
+                process.stdin.write(f".print {DONE_MARKER}{index}\n")
             process.stdin.flush()
         process.stdin.close()
     except BrokenPipeError:
@@ -197,7 +210,10 @@ def main() -> int:
         # A rerun must not mistake an old profile for a newly executed query.
         for index in range(1, len(statements) + 1):
             profile_path(args.profile_output, index).unlink(missing_ok=True)
-    status = run_prefix(args, statements, len(statements), trace=True)
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as output:
+        status = run_prefix(args, statements, len(statements), trace=True, output=output)
+        output.seek(0)
+        finished = last_finished_statement(output.read()) if status > 0 else 0
     if args.profile_output:
         profiles = [
             {"statement": index, "sql": statement,
@@ -212,8 +228,12 @@ def main() -> int:
     if status == 0:
         return 0
 
-    print("duckdb-finance: SQL failed; bisecting first failing statement", file=sys.stderr, flush=True)
-    failing = find_first_failing_statement(args, statements)
+    if 0 < finished < len(statements):
+        # The shell stops at the first error, so the statement after the last finished one failed.
+        failing = finished + 1
+    else:
+        print("duckdb-finance: SQL failed; bisecting first failing statement", file=sys.stderr, flush=True)
+        failing = find_first_failing_statement(args, statements)
     if failing is not None:
         print(
             f"duckdb-finance: first failing statement {failing}: {preview(statements[failing - 1])}",
