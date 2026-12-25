@@ -5293,6 +5293,8 @@ SELECT assert_eq('factor report rows', count(*), 1::BIGINT)
 FROM fin_factor_report('gold_returns', 'd', 'asset', 'factor', 'forward_return', 2);
 
 -- Per-date cross-sectional IC averaged over dates (scipy pearsonr/spearmanr reference).
+-- On date 3 assets A and B tie across the bucket edge, so both buckets use their mean return 0.01 and the spread is
+-- (0.01 + 0.03) / 2 - (-0.01 + 0.01) / 2 = 0.02; the other dates give 0.015 and 0.025.
 SELECT
   assert_near('factor report mean ic', ic, 0.8602260468752781, 1e-12),
   assert_near('factor report ic std', ic_std, 0.047163893068661984, 1e-12),
@@ -5300,7 +5302,7 @@ SELECT
   assert_near('factor report ic tstat', ic_tstat, 31.591014274691165, 1e-9),
   assert_near('factor report rank ic', rank_ic, 0.8495610993501712, 1e-12),
   assert_near('factor report mean return', mean_return, 0.013333333333333334, 1e-15),
-  assert_near('factor report quantile spread', quantile_spread, 0.018333333333333337, 1e-15),
+  assert_near('factor report quantile spread', quantile_spread, 0.02, 1e-15),
   assert_eq('factor report dates', n_dates, 3::BIGINT),
   assert_eq('factor report observations', n_obs, 12::BIGINT)
 FROM fin_factor_report('gold_factor_panel', 'd', 'asset', 'factor', 'fwd', 2::BIGINT);
