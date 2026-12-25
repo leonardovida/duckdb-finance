@@ -69,8 +69,22 @@ FROM (
 ```
 
 Use `fin_black76_price` for futures or forward-style underliers,
-`fin_bachelier_price` for normal-vol workflows, and `fin_binomial_price` when
-you need tree-style pricing.
+`fin_bachelier_price` for normal-vol workflows, and the `fin_american_*`
+functions for options that can be exercised early.
+
+Listed US equity and ETF options are American. Turn their quotes into implied
+volatility and Greeks, and flag the ones worth exercising now:
+
+```sql
+WITH quotes(kind, strike, ttm, mid) AS (
+  VALUES ('put', 90.0, 0.5, 2.05), ('put', 100.0, 0.5, 5.60), ('put', 120.0, 0.5, 20.40)
+), solved AS (
+  SELECT *, fin_american_implied_vol(kind, mid, 100.0, strike, ttm, 0.05, 0.01) AS iv
+  FROM quotes
+)
+SELECT kind, strike, iv, unnest(fin_american_all(kind, 100.0, strike, ttm, 0.05, iv, 0.01))
+FROM solved;
+```
 
 ## Fixed Income And Cash Flows
 
@@ -235,6 +249,7 @@ FROM fin_normalize_option_chain(
 | Pairwise return from two prices | `fin_simple_return`, `fin_log_return` | Use before aggregating returns. |
 | Aggregate total performance | `fin_total_return` | Takes return rows. |
 | Option PV and basic Greeks | `fin_option_spec` with `fin_bsm_price`, `fin_bsm_delta`, `fin_bsm_gamma`, `fin_bsm_vega` | Prefer specs when a workflow reuses the same option inputs across multiple functions. |
+| American options | `fin_american_price`, `fin_american_all`, `fin_american_implied_vol` | Use for listed US equity and ETF options. |
 | Implied volatility | `fin_bsm_implied_vol`, `fin_black76_implied_vol`, `fin_bachelier_implied_vol` | Match the pricing model. |
 | Bond analytics | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity` | Caller owns coupon, yield, maturity, frequency, face. |
 | Portfolio frontier rows | `fin_efficient_frontier` | Table function, useful for examples and local diagnostics. |

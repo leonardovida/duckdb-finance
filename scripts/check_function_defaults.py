@@ -95,6 +95,7 @@ SAMPLES = {
 }
 # The functions reject a missing value for these, or accept only constants.
 OVERRIDES = {
+    ("fin_american_implied_vol", "price"): "6.0",
     ("fin_black76_implied_vol", "price"): "6.0",
     ("fin_bsm_implied_vol", "price"): "6.0",
     ("fin_digital_price", "price"): "6.0",

@@ -32,6 +32,7 @@ namespace {
 #include "scalar/distributions.inc"
 #include "scalar/rates.inc"
 #include "scalar/options.inc"
+#include "scalar/american.inc"
 #include "scalar/market_data.inc"
 #include "portfolio_qp.inc"
 #include "scalar/portfolio_optimizers.inc"

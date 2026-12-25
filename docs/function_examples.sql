@@ -507,6 +507,22 @@ SELECT fin_xirr([-100.0, 50.0, 60.0], [DATE '2026-01-01', DATE '2026-07-01', DAT
 -- fin_yearfrac(start_date, end_date, day_count := 'ACT/365F')
 SELECT fin_yearfrac(DATE '2026-01-15', DATE '2026-07-15', '30/360') AS year_fraction;
 
+-- fin_american_all(spec)
+-- fin_american_all(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_american_all('put', 100.0, 100.0, 1.0, 0.05, 0.2) AS american;
+
+-- fin_american_greeks(spec)
+-- fin_american_greeks(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_american_greeks('put', 100.0, 100.0, 1.0, 0.05, 0.2) AS greeks;
+
+-- fin_american_implied_vol(spec, price)
+-- fin_american_implied_vol(kind, price, spot, strike, ttm, rate, dividend_yield := 0)
+SELECT fin_american_implied_vol('put', 6.09, 100.0, 100.0, 1.0, 0.05) AS implied_vol;
+
+-- fin_american_price(spec)
+-- fin_american_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_american_price('put', 100.0, 100.0, 1.0, 0.05, 0.2) AS price;
+
 -- fin_asian_geometric_price(spec)
 -- fin_asian_geometric_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
 SELECT fin_asian_geometric_price('call', 100.0, 100.0, 1.0, 0.05, 0.2) AS price;

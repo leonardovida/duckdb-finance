@@ -579,6 +579,21 @@ SELECT fin_bond_duration(0.05, 0.05, 10, 2, 100.0, 'effective')
 fin_bond_duration: unknown bond duration kind 'effective'
 
 statement error
+SELECT fin_american_price(fin_option_spec('put', 100.0, 100.0, 1.0, 0.05, 0.2))
+----
+fin_american_price: option spec exercise 'european' is not supported by fin_american_price
+
+statement error
+SELECT fin_bsm_price(fin_option_spec('put', 100.0, 100.0, 1.0, 0.05, 0.2, exercise := 'american'))
+----
+use the fin_american_* functions for American options
+
+statement error
+SELECT fin_american_implied_vol('straddle', 6.0, 100.0, 100.0, 1.0, 0.05)
+----
+fin_american_implied_vol: 
+
+statement error
 SELECT fin_binomial_price('put', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 50, 'bermudan', 'crr')
 ----
 fin_binomial_price: unknown exercise style 'bermudan'
