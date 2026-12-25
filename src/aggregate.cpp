@@ -49,7 +49,9 @@ namespace {
 #include "aggregate/regression_matrix.inc"
 #include "aggregate/technical.inc"
 #include "aggregate/technical_volume.inc"
+#include "aggregate/technical_signals.inc"
 #include "aggregate/market_volume.inc"
+#include "aggregate/ohlc.inc"
 
 } // namespace
 

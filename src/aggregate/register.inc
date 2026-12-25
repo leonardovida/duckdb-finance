@@ -2,7 +2,9 @@ void RegisterFinanceAggregates(ExtensionLoader &loader) {
 	RegisterValueAtKeyAggregates(loader);
 	RegisterTechnicalAggregates(loader);
 	RegisterTechnicalVolumeIndicators(loader);
+	RegisterTechnicalSignals(loader);
 	RegisterMarketVolumeAggregates(loader);
+	RegisterBarAggregates(loader);
 	AggregateFunctionSet sortino_set(FinanceFunctionName("fin_sortino"));
 	auto sortino = UnaryDoubleAggregate<SortinoState, SortinoOperation>("fin_sortino");
 	sortino.SetStateClusterUpdateCallback(
