@@ -79,7 +79,7 @@ make check
 | `smoke` | Loads the extension and runs `test/sql/smoke_queries.sql`. |
 | `sqllogictest` | The records in `test/sql/smoke.test`, mainly expected errors. |
 | `gold` | `test/sql/gold_dataset.sql` then the assertions in `test/sql/gold_tests.sql`. |
-| `function-examples` | Every example in `docs/function_examples.sql` in a fresh database, and the `duckdb_functions()` description, example, and parameter names. |
+| `function-examples` | Every example in `docs/function_examples.sql` against an empty database, and the `duckdb_functions()` description, example, and parameter names. |
 | `check-function-defaults` | Every documented default against the result of leaving the argument out. |
 | `covariance-example` | The incomplete-history covariance recipe with its analytic references, coverage gates, and invalid-input cases. |
 
