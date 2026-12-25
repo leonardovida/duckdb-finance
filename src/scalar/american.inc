@@ -364,12 +364,12 @@ public:
 			return false;
 		}
 		boundary.Prepare(o.ttm, o.call ? o.dividend_yield : o.rate, o.vol, o.call ? o.rate : o.dividend_yield);
-		if (boundary.GetRegime() == AmericanBoundary::Regime::TREE) {
-			return TreeValue(o, out, derivatives);
-		}
 		out.price = out.european;
 		out.delta = BSMDeltaFromKernel(o.call, k);
 		out.gamma = BSMGammaFromKernel(k);
+		if (boundary.GetRegime() == AmericanBoundary::Regime::TREE) {
+			return TreeValue(o, out, derivatives);
+		}
 		if (boundary.GetRegime() == AmericanBoundary::Regime::EUROPEAN) {
 			return IsFinite(out.price);
 		}
@@ -491,35 +491,45 @@ public:
 	}
 
 private:
-	//! Two exercise boundaries: average two trees whose step counts differ by one, which cancels most of the
-	//! oscillation of the binomial price.
-	double TreePrice(const OptionRow &o) {
+	//! Early-exercise premium with two exercise boundaries: American minus European tree, averaged over two step
+	//! counts. The trees share their lattice error, so the difference is much smoother in spot than either price.
+	double TreePremium(const OptionRow &o, bool &exercise_now) {
 		// CRR has no valid probability once the drift of a step outgrows its volatility; the JR tree always has one.
 		const bool steep = std::fabs(o.rate - o.dividend_yield) * std::sqrt(o.ttm / double(TREE_STEPS)) > 0.5 * o.vol;
 		const auto tree = steep ? BinomialTree::JR : BinomialTree::CRR;
-		return 0.5 * (BinomialPrice(o, TREE_STEPS, ExerciseStyle::AMERICAN, tree, buffer) +
-		              BinomialPrice(o, TREE_STEPS + 1, ExerciseStyle::AMERICAN, tree, buffer));
-	}
-
-	bool TreeValue(const OptionRow &o, AmericanValue &out, bool derivatives) {
-		out.price = TreePrice(o);
-		if (derivatives) {
-			OptionRow up = o;
-			OptionRow down = o;
-			const double step = std::min(0.01, 0.5 * o.vol * std::sqrt(o.ttm)) * o.spot;
-			up.spot += step;
-			down.spot -= step;
-			const double up_price = TreePrice(up);
-			const double down_price = TreePrice(down);
-			out.delta = (up_price - down_price) / (2.0 * step);
-			out.gamma = (up_price - 2.0 * out.price + down_price) / (step * step);
+		double american = 0.0;
+		double european = 0.0;
+		for (int64_t steps : {TREE_STEPS, TREE_STEPS + 1}) {
+			american += 0.5 * BinomialPrice(o, steps, ExerciseStyle::AMERICAN, tree, buffer);
+			european += 0.5 * BinomialPrice(o, steps, ExerciseStyle::EUROPEAN, tree, buffer);
 		}
 		const double intrinsic = OptionPayoff(o.call, o.spot, o.strike);
-		if (intrinsic > 0.0 && out.price <= intrinsic * (1.0 + 1e-12)) {
-			out.price = intrinsic;
-			out.exercise_now = true;
+		exercise_now = intrinsic > 0.0 && american <= intrinsic * (1.0 + 1e-12);
+		return exercise_now ? intrinsic - BSMPrice(o) : std::max(american - european, 0.0);
+	}
+
+	//! Expects the European price, delta and gamma in `out` and adds the early-exercise premium.
+	bool TreeValue(const OptionRow &o, AmericanValue &out, bool derivatives) {
+		const double premium = TreePremium(o, out.exercise_now);
+		if (out.exercise_now) {
+			out.price = OptionPayoff(o.call, o.spot, o.strike);
 			out.delta = o.call ? 1.0 : -1.0;
 			out.gamma = 0.0;
+			return true;
+		}
+		out.price = std::max(out.european + premium, AmericanZeroVolPrice(o));
+		if (derivatives) {
+			// Wide enough to span several nodes, which are 2 vol sqrt(ttm / TREE_STEPS) apart.
+			const double step = std::min(0.2 * o.vol * std::sqrt(o.ttm), 0.25) * o.spot;
+			OptionRow up = o;
+			OptionRow down = o;
+			up.spot += step;
+			down.spot -= step;
+			bool ignored;
+			const double up_premium = TreePremium(up, ignored);
+			const double down_premium = TreePremium(down, ignored);
+			out.delta += (up_premium - down_premium) / (2.0 * step);
+			out.gamma = std::max(out.gamma + (up_premium - 2.0 * premium + down_premium) / (step * step), 0.0);
 		}
 		return IsFinite(out.price);
 	}

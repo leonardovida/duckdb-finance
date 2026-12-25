@@ -599,6 +599,12 @@ SELECT
 SELECT assert_true('american price above deterministic exercise', bool_and(p >= z - 1e-12))
 FROM (SELECT fin_american_price(k, s, 100, t, .1, v, .2) AS p, fin_american_price(k, s, 100, t, .1, 0, .2) AS z
       FROM (VALUES ('put'), ('call')) a(k), unnest([40, 60, 90, 100, 150]) b(s), unnest([.5, 5, 20]) c(t), unnest([.001, .01, .05]) d(v));
+-- Two-boundary Greeks against a Crank-Nicolson solution (1,600 time steps, 2,400 log-spot steps) and a maturity bump.
+SELECT
+  assert_near('american two boundaries gamma', g.gamma, .003641, 2e-5),
+  assert_near('american two boundaries theta', g.theta,
+    (fin_american_price('put', 100, 100, .99, -.01, 1, -.05) - fin_american_price('put', 100, 100, 1.01, -.01, 1, -.05)) / .02, .05)
+FROM (SELECT fin_american_greeks('put', 100, 100, 1, -.01, 1, -.05) AS g);
 -- A worthless option is not an exercise signal.
 SELECT
   assert_eq('american worthless put price', a.price, 0.0), assert_eq('american worthless put exercise', a.exercise_now, false),
