@@ -3031,6 +3031,7 @@ SELECT
   assert_eq('effective spread NULL price', fin_effective_spread_bps(1, NULL, 100.0), NULL),
   assert_eq('realized spread NULL later mid', fin_realized_spread_bps(1, 100.05, 100.0, NULL), NULL),
   assert_eq('price impact NULL side', fin_price_impact_bps(NULL, 100.0, 100.02), NULL),
+  assert_eq('realized spread infinite mid', fin_realized_spread_bps(1, 100.05, 'inf'::DOUBLE, 100.02), NULL),
   assert_eq('realized spread invalid mid', fin_realized_spread_bps(1, 100.05, -1.0, 100.02), NULL);
 
 SELECT

@@ -234,7 +234,7 @@ static unique_ptr<FunctionData> BindTradeSign(BindScalarFunctionInput &input) {
 // Trade costs in basis points for a signed side (+1 buy, -1 sell); any other side is unclassified and gives NULL.
 static bool TradeCostBps(double side, double from, double to, double base, double factor, double &out) {
 	out = factor * side * (to - from) / base * 10000.0;
-	return std::fabs(side) == 1.0 && from > 0.0 && to > 0.0 && base > 0.0;
+	return std::fabs(side) == 1.0 && from > 0.0 && to > 0.0 && base > 0.0 && std::isfinite(base);
 }
 
 // (side, price, benchmark): positive when the fill is worse than the benchmark.
