@@ -278,6 +278,91 @@ SELECT
   assert_near('bond convexity large period count', fin_bond_convexity(0, 0, 25000, 2), 50000.0 * 50001.0 / 4.0, 1e-6),
   assert_near('bond convexity large frequency', fin_bond_convexity(0, 0, 0.00002, 50000), 2.0 / 2500000000.0, 1e-18);
 
+-- Bonds between dates. The first two references are the documented examples of the spreadsheet functions PRICE and YIELD.
+SELECT
+  assert_near('bond dates spreadsheet price', fin_bond_price_dates(0.0575, 0.065, DATE '2008-02-15', DATE '2017-11-15', 2, 100, '30U/360'), 94.63436162132209, 1e-10),
+  assert_near('bond dates spreadsheet yield', fin_bond_ytm_dates(95.04287, 0.0575, DATE '2008-02-15', DATE '2016-11-15', 2, 100, '30U/360'), 0.065, 1e-8),
+  assert_near('bond dates on a coupon date', fin_bond_price_dates(0.05, 0.04, DATE '2026-02-15', DATE '2031-02-15'), fin_bond_price(0.05, 0.04, 5), 1e-11),
+  assert_near('bond dates timestamp', fin_bond_price_dates(0.05, 0.04, TIMESTAMP '2026-02-15 17:00', DATE '2031-02-15'), fin_bond_price(0.05, 0.04, 5), 1e-11),
+  assert_near('bond dates final period simple interest', fin_bond_price_dates(0.06, 0.05, DATE '2026-04-01', DATE '2026-07-01'), 103 / (1 + 0.025 * 91 / 181) - 3 * 90 / 181.0, 1e-11),
+  assert_near('bond dates final period yield', fin_bond_ytm_dates(fin_bond_price_dates(0.06, 0.05, DATE '2026-04-01', DATE '2026-07-01'), 0.06, DATE '2026-04-01', DATE '2026-07-01'), 0.05, 1e-13),
+  assert_eq('bond dates matured', fin_bond_price_dates(0.05, 0.04, DATE '2031-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates frequency', fin_bond_price_dates(0.05, 0.04, DATE '2026-02-15', DATE '2031-02-15', 5), NULL),
+  assert_eq('bond dates infinite', fin_bond_price_dates(0.05, 0.04, DATE '-infinity', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates null', fin_bond_price_dates(0.05, NULL, DATE '2026-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates yield below -100% per period', fin_bond_price_dates(0.05, -2.0, DATE '2026-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates non-positive price', fin_bond_ytm_dates(0, 0.05, DATE '2026-02-15', DATE '2031-02-15'), NULL),
+  assert_eq('bond dates negative coupon yield', fin_bond_ytm_dates(90, -0.05, DATE '2026-02-15', DATE '2031-02-15'), NULL);
+
+-- Every measure reconciles to the listed cash flows; durations and convexity also to finite differences of the price.
+WITH bonds AS (
+  SELECT i, (i % 9)::DOUBLE / 100 AS coupon, -0.005 + (i % 13)::DOUBLE / 100 AS ytm,
+         DATE '2026-01-31' + (i * 7 % 370)::INTEGER AS settle,
+         CASE i % 3 WHEN 0 THEN DATE '2028-02-29' WHEN 1 THEN DATE '2033-08-31' ELSE DATE '2041-05-30' END AS maturity,
+         [1, 2, 4, 12][1 + i % 4] AS freq
+  FROM range(300) t(i)
+), analytics AS (
+  SELECT *, fin_bond_analytics(coupon, ytm, settle, maturity, freq) AS a, fin_bond_cashflows(coupon, settle, maturity, freq) AS cf
+  FROM bonds
+), flows AS (
+  SELECT i, unnest(cf) AS flow, generate_subscripts(cf, 1) - 1 +
+         ((a).next_coupon - settle) / ((a).next_coupon - (a).previous_coupon) AS periods, freq, ytm
+  FROM analytics
+), sums AS (
+  SELECT i, fsum((flow).amount * pow(1 + ytm / freq, -periods)) AS dirty,
+         fsum(periods / freq * (flow).amount * pow(1 + ytm / freq, -periods)) AS weighted
+  FROM flows GROUP BY i
+)
+SELECT
+  assert_true('bond analytics cashflow oracle', bool_and(coalesce(abs((a).dirty_price - dirty) < 1e-9 AND abs((a).macaulay_duration - weighted / dirty) < 1e-10, false))),
+  assert_true('bond analytics clean price', bool_and((a).clean_price = fin_bond_price_dates(coupon, ytm, settle, maturity, freq) AND abs((a).clean_price + (a).accrued_interest - (a).dirty_price) < 1e-12)),
+  assert_true('bond analytics ytm round trip', bool_and(coalesce(abs(fin_bond_ytm_dates((a).clean_price, coupon, settle, maturity, freq) - ytm) < 1e-11, false))),
+  assert_true('bond analytics modified duration', bool_and(abs((a).modified_duration - (fin_bond_price_dates(coupon, ytm - 1e-5, settle, maturity, freq) - fin_bond_price_dates(coupon, ytm + 1e-5, settle, maturity, freq)) / 2e-5 / dirty) < 1e-6)),
+  assert_true('bond analytics convexity', bool_and(abs((a).convexity / ((fin_bond_price_dates(coupon, ytm - 1e-3, settle, maturity, freq) + fin_bond_price_dates(coupon, ytm + 1e-3, settle, maturity, freq) - 2 * (a).clean_price) / 1e-6 / dirty) - 1) < 1e-3)),
+  assert_true('bond analytics dv01', bool_and(abs((a).dv01 - (a).modified_duration * dirty / 10000) < 1e-12)),
+  assert_true('bond cashflow schedule', bool_and(len(cf) = (a).coupons_remaining AND (cf[1]).date = (a).next_coupon AND (cf[-1]).date = maturity AND (cf[-1]).principal = 100))
+FROM analytics JOIN sums USING (i);
+
+SELECT
+  assert_eq('bond schedule keeps month ends', list_transform(fin_bond_cashflows(0.05, DATE '2026-09-01', DATE '2028-02-29'), lambda f: f.date), [DATE '2027-02-28', DATE '2027-08-31', DATE '2028-02-29']),
+  assert_eq('bond schedule clips short months', list_transform(fin_bond_cashflows(0.05, DATE '2026-09-01', DATE '2027-08-30'), lambda f: f.date), [DATE '2027-02-28', DATE '2027-08-30']),
+  assert_eq('bond cashflows matured', fin_bond_cashflows(0.05, DATE '2028-02-29', DATE '2028-02-29'), NULL),
+  assert_eq('bond cashflows too many coupons', fin_bond_cashflows(0.05, DATE '2020-01-01', DATE '500000-01-01'), NULL),
+  assert_eq('bond cashflows null', fin_bond_cashflows(NULL, DATE '2026-09-01', DATE '2028-02-29'), NULL),
+  assert_eq('bond analytics null', fin_bond_analytics(0.05, 0.04, NULL, DATE '2028-02-29'), NULL);
+
+-- Curve pricing. On a flat curve the bond has one continuously compounded yield.
+WITH curve AS (SELECT [1.0, 2.0, 5.0, 10.0] AS t, [0.035, 0.036, 0.038, 0.04] AS z),
+cases AS (
+  SELECT i, (i % 7)::DOUBLE / 100 AS coupon, 0.25 + i * 0.13 AS maturity, (i % 5) * 0.004 - 0.005 AS spread, t, z,
+         fin_bond_price_curve(coupon, maturity, t, z, spread) AS price
+  FROM range(100) r(i), curve
+)
+SELECT
+  assert_true('z spread round trip', bool_and(coalesce(abs(fin_z_spread(price, coupon, maturity, t, z) - spread) < 1e-12, false))),
+  assert_true('key rate durations sum to parallel duration', bool_and(coalesce(abs(list_sum(fin_key_rate_durations(coupon, maturity, t, z, spread))
+    - (fin_bond_price_curve(coupon, maturity, t, z, spread - 1e-5) - fin_bond_price_curve(coupon, maturity, t, z, spread + 1e-5)) / 2e-5 / price) < 1e-6, false))),
+  assert_true('key rate durations second node', bool_and(coalesce(abs(fin_key_rate_durations(coupon, maturity, t, z, spread)[2]
+    - (fin_bond_price_curve(coupon, maturity, t, [0.035, 0.036 - 1e-5, 0.038, 0.04], spread) - fin_bond_price_curve(coupon, maturity, t, [0.035, 0.036 + 1e-5, 0.038, 0.04], spread)) / 2e-5 / price) < 1e-6, false)))
+FROM cases;
+SELECT
+  assert_near('curve bond flat', fin_bond_price_curve(0.05, 5, [1.0], [2 * ln(1.02)]), fin_bond_price(0.05, 0.04, 5), 1e-11),
+  assert_near('curve bond stub', fin_bond_price_curve(0.04, 0.75, [1.0], [0.03]), 2 * exp(-0.03 * 0.25) + 102 * exp(-0.03 * 0.75), 1e-11),
+  assert_eq('curve bond bad curve', fin_bond_price_curve(0.05, 5, [2.0, 1.0], [0.03, 0.04]), NULL),
+  assert_eq('curve bond null node', fin_bond_price_curve(0.05, 5, [1.0, 2.0], [0.03, NULL]), NULL),
+  assert_eq('z spread non-positive price', fin_z_spread(-1, 0.05, 5, [1.0], [0.03]), NULL),
+  assert_near('z spread distressed', fin_z_spread(fin_bond_price_curve(0.05, 5, [1.0], [0.03], 3.0), 0.05, 5, [1.0], [0.03]), 3.0, 1e-11),
+  assert_eq('key rate durations empty curve', fin_key_rate_durations(0.05, 5, [], []), NULL),
+  assert_eq('key rate durations maturity', fin_key_rate_durations(0.05, 0, [1.0], [0.03]), NULL),
+  assert_near('nelson siegel short end', fin_nelson_siegel(0, 0.04, -0.01, -0.005, 1.8), 0.03, 1e-15),
+  assert_near('nelson siegel long end', fin_nelson_siegel(1e9, 0.04, -0.01, -0.005, 1.8, 0.01, 9), 0.04, 1e-9),
+  assert_near('nelson siegel', fin_nelson_siegel(1.8, 0.04, -0.01, -0.005, 1.8), 0.04 - 0.01 * (1 - exp(-1)) - 0.005 * (1 - 2 * exp(-1)), 1e-15),
+  assert_near('svensson second hump', fin_nelson_siegel(9, 0, 0, 0, 1.8, 0.01, 9), 0.01 * (1 - 2 * exp(-1)), 1e-15),
+  assert_eq('nelson siegel tau', fin_nelson_siegel(1, 0.04, -0.01, -0.005, 0), NULL);
+-- Rows with different curves in one chunk.
+SELECT assert_near('curve bond per-row curves', fsum(fin_bond_price_curve(0, i, [1.0], [i::DOUBLE / 100])), fsum(100 * exp(-i * i::DOUBLE / 100)), 1e-9)
+FROM range(1, 9) t(i);
+
 SELECT
   assert_eq('business null offset', fin_next_business_day(DATE '2026-05-08', 'weekday', NULL), NULL),
   assert_eq('business infinite date', fin_next_business_day(DATE 'infinity'), NULL),
@@ -292,6 +377,99 @@ SELECT
               date_diff('day', DATE '-3999999-01-01', DATE '4000000-01-01')::DOUBLE / 365, 1e-9);
 
 -- Numerical helpers and scalar edge cases.
+-- Loan functions reconcile to the payment function and to a recursive balance.
+WITH loans AS (
+  SELECT i, 1000.0 + i * 37 AS principal, CASE WHEN i % 5 = 0 THEN 0.0 WHEN i % 5 = 1 THEN 1e-9 ELSE -0.002 + (i % 7) / 400.0 END AS rate,
+         1 + i % 48 AS periods, CASE WHEN i % 3 = 0 THEN 250.0 ELSE 0.0 END AS balloon
+  FROM range(150) t(i)
+), priced AS (
+  SELECT *, -fin_annuity_payment(rate, periods, principal, -balloon) AS payment, fin_loan_schedule(principal, rate, periods, balloon) AS s FROM loans
+), steps AS (
+  SELECT i, principal AS p0, rate, periods, balloon, payment, unnest(s) AS s FROM priced
+), walked AS (
+  SELECT *, lag((s).balance, 1, p0) OVER (PARTITION BY i ORDER BY (s).period) AS opening FROM steps
+)
+SELECT
+  assert_true('loan schedule payment', bool_and(abs((s).payment - payment) < 1e-8)),
+  assert_true('loan schedule interest', bool_and(abs((s).interest - opening * rate) < 1e-9)),
+  assert_true('loan schedule balance', bool_and(abs(opening + (s).interest - (s).payment - (s).balance) < 1e-8 AND abs(opening - (s).principal - (s).balance) < 1e-9)),
+  assert_true('loan schedule final balance', bool_and((s).period < periods OR (s).balance = balloon)),
+  assert_true('loan balance matches schedule', bool_and((s).balance = fin_loan_balance(p0, rate, periods, (s).period, balloon)))
+FROM walked;
+SELECT
+  assert_near('loan balance start', fin_loan_balance(300000, 0.005, 360, 0), 300000, 1e-12),
+  assert_eq('loan balance period range', fin_loan_balance(300000, 0.005, 360, 361), NULL),
+  assert_eq('loan balance negative period', fin_loan_balance(300000, 0.005, 360, -1), NULL),
+  assert_eq('loan schedule without periods', fin_loan_schedule(1000, 0.01, 0), NULL),
+  assert_eq('loan schedule too long', fin_loan_schedule(1000, 0.01, 100001), NULL),
+  assert_eq('loan schedule null', fin_loan_schedule(1000, NULL, 12), NULL),
+  assert_eq('loan schedule rate', fin_loan_schedule(1000, -1, 12), NULL);
+
+-- Spreadsheet NPER, RATE and PV invert the payment.
+SELECT
+  assert_true('annuity periods round trip', bool_and(coalesce(abs(fin_annuity_periods(r, fin_annuity_payment(r, n, 1000, -200, w), 1000, -200, w) - n) < 1e-6, false))),
+  assert_true('annuity rate round trip', bool_and(coalesce(abs(fin_annuity_rate(n, fin_annuity_payment(r, n, 1000, -200, w), 1000, -200, w) - r) < 1e-10, false))),
+  assert_true('annuity present value round trip', bool_and(coalesce(abs(fin_annuity_present_value(r, n, fin_annuity_payment(r, n, 1000, -200, w), -200, w) - 1000) < 1e-8, false)))
+FROM (VALUES (0.0), (1e-10), (1e-6), (0.004), (0.02), (-0.003)) rates(r), (VALUES (2), (12), (120)) terms(n), (VALUES ('end'), ('begin')) timing(w);
+SELECT
+  assert_near('annuity rate spreadsheet', fin_annuity_rate(48, -200, 8000), 0.007701472488201, 1e-12),
+  assert_eq('annuity periods never repaid', fin_annuity_periods(0.01, -5, 1000), NULL),
+  assert_eq('annuity periods no payment', fin_annuity_periods(0, 0, 1000), NULL),
+  assert_eq('annuity rate no solution', fin_annuity_rate(12, 10, 1000), NULL),
+  assert_eq('annuity present value rate', fin_annuity_present_value(-1, 12, -10), NULL);
+
+-- Company valuation and deals.
+SELECT
+  assert_near('dcf par', (fin_dcf([10, 10, 110], 0.1)).enterprise_value, 100, 1e-11),
+  assert_near('dcf perpetuity', (fin_dcf([10], 0.1, terminal_growth := 0.02)).enterprise_value, 10 / (0.1 - 0.02), 1e-11),
+  assert_near('dcf mid-year perpetuity', (fin_dcf([10], 0.1, terminal_growth := 0.02, mid_year := true)).enterprise_value, 10 / (0.1 - 0.02) * sqrt(1.1), 1e-11),
+  assert_near('dcf mid-year exit value', (fin_dcf([10], 0.1, terminal_value := 220, mid_year := true)).pv_terminal_value, 200, 1e-11),
+  assert_near('dcf equity value', (fin_dcf([10, 10, 110], 0.1, net_debt := 30)).equity_value, 70, 1e-11),
+  assert_eq('dcf growth above rate', fin_dcf([10], 0.02, terminal_growth := 0.02), NULL),
+  assert_eq('dcf null flow', fin_dcf([10, NULL], 0.1), NULL),
+  assert_eq('dcf empty', fin_dcf([], 0.1), NULL),
+  assert_eq('dcf null net debt', fin_dcf([10], 0.1, net_debt := NULL), NULL),
+  assert_eq('dcf null growth means none', fin_dcf([10], 0.1, terminal_growth := NULL), fin_dcf([10], 0.1)),
+  assert_near('wacc', fin_wacc(700, 300, 0.10, 0.06, 0.25), 0.0835, 1e-15),
+  assert_eq('wacc empty', fin_wacc(0, 0, 0.10, 0.06), NULL),
+  assert_near('unlever beta', fin_unlever_beta(1.3, 0.5, 0.25), 1.3 / 1.375, 1e-15),
+  assert_near('relever beta', fin_relever_beta(fin_unlever_beta(1.3, 0.5, 0.25), 0.5, 0.25), 1.3, 1e-15),
+  assert_eq('relever beta negative ratio', fin_relever_beta(1, -0.5), NULL),
+  assert_near('diluted shares', fin_diluted_shares(100, 40, [5, 3, 2], [20, 45, 0]), 104.5, 1e-12),
+  assert_near('diluted shares none', fin_diluted_shares(100, 40, [], []), 100, 1e-12),
+  assert_eq('diluted shares lengths', fin_diluted_shares(100, 40, [5], []), NULL),
+  assert_near('accretion', (fin_accretion_dilution(500, 200, 80, 40, 15)).accretion, 595 / 240.0 - 2.5, 1e-14),
+  assert_near('accretion breakeven', (fin_accretion_dilution(500, 200, 80, 40, (fin_accretion_dilution(500, 200, 80, 40)).breakeven_adjustment)).accretion, 0, 1e-14),
+  assert_near('accretion of a loss maker', (fin_accretion_dilution(-10, 10, 5, 0)).accretion_pct, 0.5, 1e-14),
+  assert_eq('accretion without income', fin_accretion_dilution(0, 10, 5, 0), NULL);
+
+-- Credit. Hull's Merton example: equity 3, equity volatility 80%, debt 10 due in one year, rate 5%.
+SELECT
+  assert_near('merton asset value', (m).asset_value, 12.40, 0.005),
+  assert_near('merton asset vol', (m).asset_vol, 0.2123, 0.00005),
+  assert_near('merton default probability', (m).default_probability, 0.127, 0.0005)
+FROM (SELECT fin_merton_credit(3, 0.8, 10, 0.05) AS m);
+WITH firms AS (
+  SELECT e, v, t, fin_merton_credit(e, v, 100, 0.03, t) AS m
+  FROM (VALUES (1.0), (25.0), (100.0), (5000.0)) a(e), (VALUES (0.1), (0.4), (1.2), (4.0)) b(v), (VALUES (0.25), (1.0), (10.0)) c(t)
+)
+SELECT
+  assert_true('merton equity is a call', bool_and(coalesce(abs(fin_bsm_price('call', (m).asset_value, 100, t, 0.03, (m).asset_vol) - e) < 1e-9 * (e + 100), false))),
+  assert_true('merton equity vol', bool_and(coalesce(abs(fin_bsm_delta('call', (m).asset_value, 100, t, 0.03, (m).asset_vol) * (m).asset_value * (m).asset_vol / e - v) < 1e-9, false))),
+  assert_true('merton probability', bool_and(coalesce(abs((m).default_probability - fin_norm_cdf(-(m).distance_to_default)) < 1e-15, false))),
+  assert_true('merton spread', bool_and(coalesce(abs(exp(-(0.03 + (m).credit_spread) * t) * 100 - ((m).asset_value - e)) < 1e-8 * (e + 100), false)))
+FROM firms;
+SELECT
+  assert_eq('merton no equity', fin_merton_credit(0, 0.5, 10, 0.05), NULL),
+  assert_eq('merton no debt', fin_merton_credit(10, 0.5, 0, 0.05), NULL),
+  assert_near('default probability', fin_default_probability(0.012, 5), 1 - exp(-0.1), 1e-15),
+  assert_eq('default probability full recovery', fin_default_probability(0.012, 5, 1), NULL),
+  assert_eq('default probability negative spread', fin_default_probability(-0.012, 5), NULL),
+  assert_near('altman public', fin_altman_z(120, 300, 150, 900, 1100, 1000, 550), 0.144 + 0.42 + 0.495 + 0.6 * 900 / 550 + 0.999 * 1.1, 1e-14),
+  assert_near('altman private', fin_altman_z(100, 100, 100, 100, 100, 100, 100, 'private'), 0.717 + 0.847 + 3.107 + 0.42 + 0.998, 1e-14),
+  assert_near('altman non-manufacturing', fin_altman_z(100, 100, 100, 100, 100, 100, 100, 'non-manufacturing'), 6.56 + 3.26 + 6.72 + 1.05, 1e-14),
+  assert_eq('altman no assets', fin_altman_z(1, 1, 1, 1, 1, 0, 1), NULL);
+
 -- Performance changes preserve explicit cashflow and distribution references.
 WITH cases AS (
   SELECT .01 + (i % 5)::DOUBLE / 100 AS coupon,

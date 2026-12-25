@@ -9,7 +9,7 @@ nav_order: 1
 # DuckDB Finance
 
 <p class="lead">Price options, calculate drawdowns and measure portfolio risk in DuckDB.
-Each of the 384 functions runs locally on the inputs you supply.</p>
+Each of the 406 functions runs locally on the inputs you supply.</p>
 
 <form class="catalog-search" action="{{ '/function-reference/' | relative_url }}" role="search">
   <label for="catalog-query">Find a function or SQL example</label>
@@ -100,7 +100,7 @@ SELECT name, signature, example FROM fin_help('implied volatility');
 | Numerical helpers and distributions | Normal, Student-t, chi-square, safe division, basis-point conversion, clipping, and tick rounding. |
 | Returns and risk | Simple/log returns, total return, annualization, volatility, Sharpe, Sortino, EWMA, drawdown, VaR/CVaR-style helpers, capture ratios, outliers, and data quality. |
 | Options and volatility | BSM, Black-76, Bachelier, binomial, digital, Asian geometric, barrier, SABR, SVI, Greeks, higher-order Greeks, and implied-vol solvers. |
-| Fixed income and cash flows | Day count, discount factors, forward rates, PV/FV, NPV/IRR/XIRR/MIRR, annuities, bond price/YTM/duration/convexity/DV01, and curve helpers. |
+| Fixed income and cash flows | Day count, discount factors, forward rates, PV/FV, NPV/IRR/XIRR/MIRR, annuities, bond price/YTM/duration/convexity/DV01 by maturity or by date, coupon schedules, Z-spreads, key-rate durations, curve helpers, loan schedules, DCF and deal math, and credit models. |
 | Portfolio analytics | Vector and matrix helpers, table-shaped portfolio return/variance workflows, optimizer table functions, hierarchical risk parity weights, efficient-frontier points, and rebalance trades. |
 | Time series and technical indicators | Rolling aggregate macros, OHLC/OHLCV, TA-style indicators, grid functions, and bars. |
 | Market microstructure | Mid, spread, spread bps, microprice, order imbalance, trade sign, VWAP/TWAP, bar construction, and impact proxies. |
