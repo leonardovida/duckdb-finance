@@ -515,7 +515,7 @@ private:
 			out.gamma = (up_price - 2.0 * out.price + down_price) / (step * step);
 		}
 		const double intrinsic = OptionPayoff(o.call, o.spot, o.strike);
-		if (out.price <= intrinsic * (1.0 + 1e-12)) {
+		if (intrinsic > 0.0 && out.price <= intrinsic * (1.0 + 1e-12)) {
 			out.price = intrinsic;
 			out.exercise_now = true;
 			out.delta = o.call ? 1.0 : -1.0;

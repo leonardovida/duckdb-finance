@@ -421,6 +421,15 @@ SELECT
 SELECT assert_true('american price above deterministic exercise', bool_and(p >= z - 1e-12))
 FROM (SELECT fin_american_price(k, s, 100, t, .1, v, .2) AS p, fin_american_price(k, s, 100, t, .1, 0, .2) AS z
       FROM (VALUES ('put'), ('call')) a(k), unnest([40, 60, 90, 100, 150]) b(s), unnest([.5, 5, 20]) c(t), unnest([.001, .01, .05]) d(v));
+-- A worthless option is not an exercise signal.
+SELECT
+  assert_eq('american worthless put price', a.price, 0.0), assert_eq('american worthless put exercise', a.exercise_now, false),
+  assert_eq('american worthless put delta', a.delta, 0.0)
+FROM (SELECT fin_american_all('put', 150, 100, 1, -.01, .01, -.05) AS a);
+SELECT assert_true('american exercise needs a payoff', bool_and(NOT a.exercise_now OR a.price > 0))
+FROM (SELECT fin_american_all(k, s, 100, 1, r, v, q) AS a
+      FROM (VALUES ('put'), ('call')) a(k), unnest([1, 50, 100, 150, 10000]) b(s), unnest([-.05, -.01, 0, .05]) c(r),
+           unnest([.01, .2]) d(v), unnest([-.05, -.01, 0, .05]) e(q));
 -- Two exercise boundaries at a volatility too low for a CRR tree.
 SELECT
   assert_near('american two boundaries low vol', fin_american_price('put', 90, 100, 1, -.01, .001, -.05), 10, 1e-9),
