@@ -305,6 +305,7 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	AddScalar(loader, "fin_portfolio_sharpe", {numbers, numbers, matrix, number}, number,
 	          PortfolioSharpeFunction);
 	RegisterPortfolioOptimizerScalars(loader);
+	RegisterPortfolioAnalyticsScalars(loader);
 
 	AddScalar(loader, "fin_validate_ohlc", {number, number, number, number}, ValidationType(), ValidateOhlcFunction);
 	AddScalar(loader, "fin_validate_return", {number, number}, boolean, ValidateReturnFunction);

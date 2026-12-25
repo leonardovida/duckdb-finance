@@ -49,6 +49,7 @@ namespace {
 #include "aggregate/value_at_key.inc"
 #include "aggregate/statistics.inc"
 #include "aggregate/regression_matrix.inc"
+#include "aggregate/inference.inc"
 #include "sabr.inc"
 #include "aggregate/option_surface.inc"
 #include "aggregate/technical.inc"

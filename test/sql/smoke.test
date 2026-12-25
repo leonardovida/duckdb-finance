@@ -1047,3 +1047,43 @@ statement error
 SELECT * FROM fin_portfolio_variance_table('(SELECT unnest([''A'', ''B'']) AS a, 0.5 AS w)', 'a', 'w', '(FROM (VALUES (''A'', ''A'', 0.04), (''B'', ''B'', 0.09), (''A'', ''B'', NULL)) t(i, j, c))', 'i', 'j', 'c')
 ----
 fin_portfolio_variance_table: covariance is NULL for pair
+
+statement error
+SELECT fin_calmar(r, 252) FROM (VALUES (0.1), (-0.1)) t(r)
+----
+fin_calmar: ts must be the column that orders the returns
+
+statement error
+SELECT fin_kupiec_test(0.01, 0.02, 95.0)
+----
+fin_kupiec_test: confidence must be finite and in (0, 1)
+
+statement error
+SELECT fin_hill_tail_index(0.01, 1.5)
+----
+fin_hill_tail_index: tail_fraction must be in (0, 1)
+
+statement error
+SELECT fin_deflated_sharpe(r, 0, 0.5) FROM (VALUES (0.1), (-0.1)) t(r)
+----
+fin_deflated_sharpe: trials must be at least 1
+
+statement error
+SELECT fin_kpss(r, i, 'nc') FROM (VALUES (0.1, 1), (-0.1, 2)) t(r, i)
+----
+fin_kpss: unknown regression 'nc'
+
+statement error
+SELECT fin_shrink_cov([[1.0]], 0.1, 'ledoit')
+----
+fin_shrink_cov: unknown target 'ledoit'
+
+statement error
+SELECT fin_shrink_cov([[1.0]], 2.0)
+----
+fin_shrink_cov: intensity must be between 0 and 1
+
+statement error
+SELECT fin_adjust_pvalues([0.1], 'fdr')
+----
+fin_adjust_pvalues: unknown method 'fdr'
