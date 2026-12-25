@@ -2782,6 +2782,13 @@ static int MatrixIsPSD(vector<double> m, idx_t n, double relative_tolerance) {
 			m[c * n + r] = avg;
 		}
 	}
+	// A Cholesky factor with pivots well above rounding error proves that the matrix is positive definite, at a
+	// fraction of the cost of its eigenvalues.
+	auto factor = m;
+	const double min_pivot = 1e-10 * MaxAbs(m);
+	if (DenseCholeskyFactor(factor, n, [&](idx_t) { return min_pivot; })) {
+		return 1;
+	}
 	vector<double> v;
 	if (!JacobiEigen(m, v, n)) {
 		return -1;

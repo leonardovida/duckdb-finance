@@ -756,6 +756,77 @@ static LogicalType CovMatrixReturnType() {
 	return LogicalType::STRUCT(std::move(children));
 }
 
+// Moments of every pair of assets that have a return on every date: one centered cross product over a dense
+// matrix, four dates at a time, instead of six running moments per pair and date.
+static void CovMatrixCompletePairs(const vector<CovMatrixData::Entry> &entries, const vector<idx_t> &observations,
+                                   idx_t n_dates, vector<std::array<double, 6>> &pairs) {
+	constexpr idx_t BLOCK = 4;
+	vector<idx_t> assets;
+	vector<idx_t> column(observations.size(), DConstants::INVALID_INDEX);
+	for (idx_t i = 0; i < observations.size(); i++) {
+		if (observations[i] == n_dates) {
+			column[i] = assets.size();
+			assets.push_back(i);
+		}
+	}
+	const idx_t k = assets.size();
+	if (k == 0) {
+		return;
+	}
+	// Running means keep a constant series exactly constant.
+	vector<double> mean(k, 0.0), seen(k, 0.0);
+	for (auto &entry : entries) {
+		const auto c = column[entry.label];
+		if (c != DConstants::INVALID_INDEX) {
+			seen[c] += 1.0;
+			mean[c] += (entry.value - mean[c]) / seen[c];
+		}
+	}
+	vector<double> cross(k * k, 0.0), residual(k, 0.0), block(BLOCK * k, 0.0);
+	idx_t rows = 0;
+	auto flush = [&]() {
+		const double *x0 = block.data(), *x1 = x0 + k, *x2 = x1 + k, *x3 = x2 + k;
+		for (idx_t i = 0; i < k; i++) {
+			const double a0 = x0[i], a1 = x1[i], a2 = x2[i], a3 = x3[i];
+			auto target = cross.data() + i * k;
+			for (idx_t j = 0; j <= i; j++) {
+				target[j] += a0 * x0[j] + a1 * x1[j] + a2 * x2[j] + a3 * x3[j];
+			}
+		}
+		std::fill(block.begin(), block.end(), 0.0);
+		rows = 0;
+	};
+	idx_t filled = 0;
+	for (auto &entry : entries) {
+		const auto c = column[entry.label];
+		if (c == DConstants::INVALID_INDEX) {
+			continue;
+		}
+		const double centered = entry.value - mean[c];
+		residual[c] += centered;
+		block[rows * k + c] = centered;
+		if (++filled == k) {
+			filled = 0;
+			if (++rows == BLOCK) {
+				flush();
+			}
+		}
+	}
+	if (rows > 0) {
+		flush();
+	}
+	const double n = double(n_dates);
+	auto centered_product = [&](idx_t i, idx_t j) {
+		return cross[i * k + j] - residual[i] * residual[j] / n;
+	};
+	for (idx_t i = 0; i < k; i++) {
+		for (idx_t j = 0; j <= i; j++) {
+			auto &m = pairs[assets[i] * (assets[i] + 1) / 2 + assets[j]];
+			m = {n, mean[i], mean[j], centered_product(i, i), centered_product(j, j), centered_product(i, j)};
+		}
+	}
+}
+
 template <bool CORRELATION>
 static Value CovMatrixCompute(CovMatrixData &data) {
 	const auto null_result = Value(CovMatrixReturnType<CORRELATION>());
@@ -779,22 +850,35 @@ static Value CovMatrixCompute(CovMatrixData &data) {
 	std::sort(entries.begin(), entries.end(), [](const CovMatrixData::Entry &l, const CovMatrixData::Entry &r) {
 		return l.key < r.key || (l.key == r.key && l.label < r.label);
 	});
+	// Offsets of the first entry of each date.
+	vector<idx_t> dates;
+	vector<idx_t> observations(p, 0);
+	for (idx_t e = 0; e < entries.size(); e++) {
+		if (e == 0 || entries[e].key != entries[e - 1].key) {
+			dates.push_back(e);
+		} else if (entries[e].label == entries[e - 1].label) {
+			return null_result;
+		}
+		observations[entries[e].label]++;
+	}
+	const idx_t n_dates = dates.size();
+	dates.push_back(entries.size());
 	// Pairwise moments for i >= j: count, mean_i, mean_j, m2_i, m2_j, c_ij.
 	vector<std::array<double, 6>> pairs(p * (p + 1) / 2, std::array<double, 6> {0, 0, 0, 0, 0, 0});
-	idx_t start = 0;
-	while (start < entries.size()) {
-		idx_t end = start + 1;
-		while (end < entries.size() && entries[end].key == entries[start].key) {
-			if (entries[end].label == entries[end - 1].label) {
-				return null_result;
+	CovMatrixCompletePairs(entries, observations, n_dates, pairs);
+	// Pairs with at least one asset that misses a date are updated date by date.
+	for (idx_t t = 0; t < n_dates; t++) {
+		for (idx_t a = dates[t]; a < dates[t + 1]; a++) {
+			if (observations[entries[a].label] == n_dates) {
+				continue;
 			}
-			end++;
-		}
-		for (idx_t a = start; a < end; a++) {
-			for (idx_t b = start; b <= a; b++) {
-				const idx_t i = entries[a].label, j = entries[b].label;
-				auto &m = pairs[i * (i + 1) / 2 + j];
-				const double xi = entries[a].value, xj = entries[b].value;
+			for (idx_t b = dates[t]; b < dates[t + 1]; b++) {
+				if (b > a && observations[entries[b].label] != n_dates) {
+					continue; // counted when b is the outer entry
+				}
+				const auto &high = entries[std::max(a, b)], &low = entries[std::min(a, b)];
+				auto &m = pairs[idx_t(high.label) * (idx_t(high.label) + 1) / 2 + low.label];
+				const double xi = high.value, xj = low.value;
 				m[0] += 1.0;
 				const double di = xi - m[1], dj = xj - m[2];
 				m[1] += di / m[0];
@@ -804,7 +888,6 @@ static Value CovMatrixCompute(CovMatrixData &data) {
 				m[5] += di * (xj - m[2]);
 			}
 		}
-		start = end;
 	}
 	vector<Value> label_values, rows;
 	for (idx_t i = 0; i < p; i++) {

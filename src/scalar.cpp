@@ -28,6 +28,7 @@
 namespace duckdb {
 namespace {
 
+#include "dense_solve.inc"
 #include "scalar/common.inc"
 #include "scalar/distributions.inc"
 #include "scalar/rates.inc"

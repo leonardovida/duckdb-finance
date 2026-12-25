@@ -34,6 +34,7 @@ subdirectory; edit the `.inc` file that owns a function family.
 | `src/aggregate.cpp`, `src/aggregate/*.inc` | Native aggregates with custom state and window-frame support. `register*.inc` registers them. |
 | `src/macros.cpp`, `src/macros/*.inc` | SQL macro registrations, one `{"fin_name", "(params) AS expression"}` entry each. |
 | `src/table_functions.cpp`, `src/table_functions/*.inc` | Table functions and bind-replace SQL generators. |
+| `src/dense_solve.inc` | Dense solve and Cholesky kernels shared by the matrix functions and the optimizers. |
 | `src/portfolio_qp.inc` | Quadratic-programming solver for the optimizers. |
 | `include/finance/finance_extension.hpp` | Extension registration declarations. |
 | `test/sql/gold_dataset.sql` | Deterministic gold fixture tables. |
