@@ -37,5 +37,6 @@ void RegisterFinanceAggregates(ExtensionLoader &loader) {
 	                                                                                     FinDoubles(2))});
 
 	RegisterReturnsRiskAggregates(loader);
+	RegisterRatioAggregates(loader);
 	RegisterStatisticsAggregates(loader);
 }

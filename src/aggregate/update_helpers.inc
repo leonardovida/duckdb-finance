@@ -35,5 +35,7 @@ static void FinClusterUpdate(Vector inputs[], AggregateInputData &aggr_input_dat
 		}
 	}
 	FlatVector::SetSize(states, count);
+	// DuckDB's own scatter updates would otherwise ignore states and update the runs.
+	aggr_input_data.clustered = nullptr;
 	SCATTER(inputs, aggr_input_data, input_count, states, count);
 }

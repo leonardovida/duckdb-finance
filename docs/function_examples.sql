@@ -157,6 +157,26 @@ FROM (VALUES (1, 0.05), (2, -0.10), (3, 0.02), (4, -0.03), (5, 0.08)) t(ts, r);
 SELECT fin_cramers_v(x, y, false) AS cramers_v
 FROM (VALUES ('a', 'u'), ('a', 'u'), ('b', 'v'), ('b', 'v'), ('a', 'v'), ('b', 'u'), ('a', 'u')) t(x, y);
 
+-- fin_cs_demean
+WITH signals AS (SELECT * FROM (VALUES (1, 'AAA', 0.04), (1, 'BBB', 0.01), (1, 'CCC', -0.02), (2, 'AAA', 0.03), (2, 'BBB', -0.01), (2, 'CCC', 0.01)) t(d, asset, x))
+SELECT d, asset, fin_cs_demean(x, d) AS neutral FROM signals ORDER BY d, asset;
+
+-- fin_cs_rank
+WITH signals AS (SELECT * FROM (VALUES (1, 'AAA', 0.04), (1, 'BBB', 0.01), (1, 'CCC', -0.02), (2, 'AAA', 0.03), (2, 'BBB', -0.01), (2, 'CCC', 0.01)) t(d, asset, x))
+SELECT d, asset, fin_cs_rank(x, d) AS pct_rank FROM signals ORDER BY d, asset;
+
+-- fin_cs_weight
+WITH signals AS (SELECT * FROM (VALUES (1, 'AAA', 0.04), (1, 'BBB', 0.01), (1, 'CCC', -0.02), (2, 'AAA', 0.03), (2, 'BBB', -0.01), (2, 'CCC', 0.01)) t(d, asset, x))
+SELECT d, asset, fin_cs_weight(z, d) AS weight FROM (SELECT d, asset, fin_cs_zscore(x, d) AS z FROM signals) ORDER BY d, asset;
+
+-- fin_cs_winsorize
+WITH signals AS (SELECT * FROM (VALUES (1, 'AAA', 0.04), (1, 'BBB', 0.01), (1, 'CCC', -0.02), (2, 'AAA', 0.03), (2, 'BBB', -0.01), (2, 'CCC', 0.01)) t(d, asset, x))
+SELECT d, asset, fin_cs_winsorize(x, d, 0.05, 0.95) AS clipped FROM signals ORDER BY d, asset;
+
+-- fin_cs_zscore
+WITH signals AS (SELECT * FROM (VALUES (1, 'AAA', 0.04), (1, 'BBB', 0.01), (1, 'CCC', -0.02), (2, 'AAA', 0.03), (2, 'BBB', -0.01), (2, 'CCC', 0.01)) t(d, asset, x))
+SELECT d, asset, fin_cs_zscore(x, d) AS z FROM signals ORDER BY d, asset;
+
 -- fin_cum_return
 SELECT fin_cum_return(r, 'simple') AS cumulative_return
 FROM (VALUES (0.01), (0.02), (-0.01)) t(r);
@@ -302,6 +322,10 @@ SELECT fin_parse_return_method('LOG') AS method;
 -- fin_payoff_ratio
 SELECT fin_payoff_ratio(r) AS payoff_ratio
 FROM (VALUES (0.02), (-0.01), (0.03), (-0.015)) t(r);
+
+-- fin_performance
+SELECT unnest(fin_performance(r, d, benchmark_r, risk_free := 0.02))
+FROM (VALUES (1, 0.010, 0.008), (2, -0.020, -0.012), (3, 0.015, 0.011), (4, 0.004, 0.006), (5, -0.006, -0.002)) t(d, r, benchmark_r);
 
 -- fin_price_from_return
 SELECT fin_price_from_return(100.0, 0.05, 'simple') AS price;
@@ -569,6 +593,11 @@ SELECT fin_interpolate_curve([0.5, 1.0, 2.0], [0.04, 0.045, 0.05], 1.5) AS value
 -- fin_irr(cashflows, guess := 0.1)
 SELECT fin_irr([-100.0, 60.0, 60.0]) AS irr;
 
+-- fin_irr_agg
+SELECT deal, fin_irr_agg(amount, year) AS irr
+FROM (VALUES ('A', 0, -100.0), ('A', 1, 30.0), ('A', 2, 90.0), ('B', 0, -50.0), ('B', 1, 0.0), ('B', 2, 70.0)) t(deal, year, amount)
+GROUP BY deal ORDER BY deal;
+
 -- fin_key_rate_durations(coupon_rate, maturity, maturities, zero_rates, spread := 0, frequency := 2, face := 100)
 SELECT fin_key_rate_durations(0.05, 7.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.036, 0.038, 0.04]) AS key_rate_durations;
 
@@ -615,6 +644,11 @@ SELECT fin_wacc(700.0, 300.0, 0.10, 0.06, 0.25) AS wacc;
 
 -- fin_xirr(cashflows, dates, guess := 0.1)
 SELECT fin_xirr([-100.0, 50.0, 60.0], [DATE '2026-01-01', DATE '2026-07-01', DATE '2027-01-01']) AS xirr;
+
+-- fin_xirr_agg
+SELECT fund, fin_xirr_agg(amount, d) AS irr
+FROM (VALUES ('I', DATE '2023-01-15', -100.0), ('I', DATE '2024-06-30', 40.0), ('I', DATE '2026-01-15', 95.0), ('II', DATE '2024-03-01', -80.0), ('II', DATE '2026-03-01', 96.8)) t(fund, d, amount)
+GROUP BY fund ORDER BY fund;
 
 -- fin_yearfrac(start_date, end_date, day_count := 'ACT/365F')
 SELECT fin_yearfrac(DATE '2026-01-15', DATE '2026-07-15', '30/360') AS year_fraction;
@@ -1266,6 +1300,10 @@ SELECT fin_var_spec(0.99, 'parametric') AS spec;
 WITH quotes AS (SELECT * FROM (VALUES ('deposit', 0.25, 0.040, NULL), ('fra', 0.75, 0.042, 0.25), ('swap', 2.0, 0.045, NULL)) t(kind, maturity, rate, start_time))
 SELECT * FROM fin_bootstrap_curve('quotes', 'kind', 'maturity', 'rate', 'continuous', start_col := 'start_time', fixed_frequency := 2);
 
+-- fin_backtest(table_name, date_col, asset_col, weight_col, return_col, cost_bps := 0, lag := 1)
+WITH signals AS (SELECT * FROM (VALUES (1, 'AAA', 0.5, 0.01), (1, 'BBB', -0.5, 0.00), (2, 'AAA', 0.5, 0.02), (2, 'BBB', -0.5, -0.01), (3, 'AAA', 0.0, -0.01), (3, 'BBB', 0.0, 0.01)) t(d, asset, w, r))
+SELECT * FROM fin_backtest('signals', 'd', 'asset', 'w', 'r', cost_bps := 5);
+
 -- fin_calendar(calendar, start_date := NULL, end_date := NULL)
 SELECT * FROM fin_calendar('NYSE', DATE '2026-12-23', DATE '2026-12-28');
 
@@ -1340,6 +1378,10 @@ SELECT * FROM fin_portfolio_optimize_table('returns', 'asset', 'd', 'r', 'min_va
 -- fin_portfolio_return_table(table_name, asset_col, weight_col, return_col, date_col := NULL)
 WITH holdings AS (SELECT * FROM (VALUES (DATE '2026-01-02', 'AAA', 0.6, 0.010), (DATE '2026-01-02', 'BBB', 0.4, -0.005), (DATE '2026-01-05', 'AAA', 0.6, 0.002), (DATE '2026-01-05', 'BBB', 0.4, 0.004)) t(d, asset, weight, ret))
 SELECT * FROM fin_portfolio_return_table('holdings', 'asset', 'weight', 'ret', 'd');
+
+-- fin_portfolio_risk_table(weights_table, asset_col, weight_col, returns_table, date_col, return_col, annualization := 252)
+WITH weights AS (SELECT * FROM (VALUES ('AAA', 0.6), ('BBB', 0.4)) t(asset, weight)), returns AS (SELECT * FROM (VALUES (1, 'AAA', 0.010), (1, 'BBB', 0.004), (2, 'AAA', -0.020), (2, 'BBB', 0.002), (3, 'AAA', 0.015), (3, 'BBB', -0.006)) t(d, asset, r))
+SELECT * FROM fin_portfolio_risk_table('weights', 'asset', 'weight', 'returns', 'd', 'r');
 
 -- fin_portfolio_variance_table(weights_table, asset_col, weight_col, covariance_table, asset_i_col, asset_j_col, covariance_col)
 WITH weights AS (SELECT * FROM (VALUES ('AAA', 0.6), ('BBB', 0.4)) t(asset, weight)), cov AS (SELECT * FROM (VALUES ('AAA', 'AAA', 0.04), ('AAA', 'BBB', 0.006), ('BBB', 'BBB', 0.09)) t(asset_i, asset_j, covariance))

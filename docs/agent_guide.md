@@ -20,7 +20,7 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 416 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 426 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.
@@ -94,10 +94,10 @@ function is called.
 
 | Kind | Count | Call shape | Notes |
 |---|---|---|---|
-| `scalar` | 127 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
+| `scalar` | 149 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
 | `aggregate` | 100 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
-| `macro` | 126 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
-| `table` | 31 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
+| `macro` | 134 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
+| `table` | 33 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
 
 ## Conventions That Apply Everywhere
 
@@ -160,8 +160,10 @@ the result.
    For a file scan or subquery, pass a parenthesized query as the name:
    `fin_tick_bars('(FROM read_parquet(''trades.parquet''))', 'ts', 'price', 100)`.
 7. **Windowing a multi-aggregate macro.** Macros that combine several
-   aggregates (for example `fin_calmar`) cannot run with `OVER`. Use a native
-   aggregate, or a correlated subquery over the frame rows.
+   aggregates (for example `fin_calmar`) cannot run with `OVER`. Divide their
+   windowed parts instead:
+   `fin_cagr(r) OVER w / nullif(abs(fin_max_drawdown(r) OVER w), 0)`.
+   The conventions in the function reference list the macros that do run.
 8. **Struct results.** Functions such as `fin_bsm_greeks`, `fin_macd`, and
    `fin_bbands` return a `STRUCT`. Read a field with
    `(fin_bsm_greeks(spec)).delta`, or expand with `SELECT unnest(...)`.
@@ -171,13 +173,17 @@ the result.
     `lambda x: x + 1` in `list_transform` and similar calls around `fin_*`
     results.
 11. **Passing rows to a list function.** `fin_npv`, `fin_irr`, `fin_xirr` and
-    the vector and portfolio functions are scalars that take lists. Collect
-    rows first: `fin_xirr(list(amount ORDER BY d), list(d ORDER BY d))`.
+    the vector and portfolio functions are scalars that take lists. For rows,
+    use `fin_xirr_agg(amount, d)` or `fin_irr_agg(amount, period)`, or collect
+    a list first: `fin_npv(0.08, list(amount ORDER BY period))`.
 12. **Naming the `lambda` parameter.** `lambda` is a reserved word in DuckDB
     2.0, so quote it: `fin_ewma_vol(r, "lambda" := 0.97 ORDER BY ts)`.
 13. **Skipping an earlier optional argument on 0.3.4 or older.** Those versions
     bind `fin_volatility(r, 252, ddof := 0)` but not
     `fin_volatility(r, ddof := 0)`.
+14. **Nesting cross-sectional helpers.** Each `fin_cs_*` macro contains its own
+    window, and DuckDB rejects a window inside a window. Give every step a CTE:
+    momentum, then `fin_cs_zscore`, then `fin_cs_weight`.
 
 ## Choose A Function
 
@@ -204,6 +210,11 @@ the result.
 | Day counts and calendars | `fin_yearfrac`, `fin_is_business_day`, `fin_next_business_day`, `fin_prev_business_day`, `fin_business_days_between`, `fin_calendar` |
 | Portfolio math on lists | `fin_portfolio_return`, `fin_portfolio_vol`, `fin_portfolio_sharpe` |
 | Portfolio weights | `fin_min_variance_weights`, `fin_max_sharpe_weights`, `fin_risk_parity_weights`, `fin_inverse_vol_weights`, `fin_efficient_frontier` |
+| Signal across assets on one date | `fin_cs_winsorize`, `fin_cs_zscore`, `fin_cs_rank`, `fin_cs_demean`; pass `(date, sector)` for sector-neutral scores |
+| Signal to weights to profit and loss | `fin_cs_weight`, `fin_backtest` |
+| Performance summary in one call | `fin_performance` |
+| Risk contribution by holding name | `fin_portfolio_risk_table` |
+| Deal or fund IRR from rows | `fin_xirr_agg`, `fin_irr_agg` |
 | Technical indicators | `fin_sma`, `fin_ema`, `fin_rsi`, `fin_macd`, `fin_bbands`, `fin_atr`, `fin_adx` |
 | Microstructure | `fin_mid`, `fin_spread_bps`, `fin_microprice`, `fin_vwap`, `fin_twap` |
 | Bars from ticks | `fin_tick_bars`, `fin_volume_bars`, `fin_dollar_bars`, `fin_imbalance_bars` |
