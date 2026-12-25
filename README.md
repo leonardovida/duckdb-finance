@@ -4,7 +4,7 @@
 [![DuckDB checks](https://github.com/leonardovida/duckdb-finance/actions/workflows/duckdb-check.yml/badge.svg)](https://github.com/leonardovida/duckdb-finance/actions/workflows/duckdb-check.yml)
 
 Calculate returns and risk, price options and bonds, and analyze portfolios
-directly in DuckDB. The `finance` community extension adds **384 SQL functions**
+directly in DuckDB. The `finance` community extension adds **394 SQL functions**
 that run locally on your data. You supply prices, cash flows and model inputs.
 The extension makes no network calls.
 
@@ -77,6 +77,7 @@ is `NULL` when the full set of Greeks is undefined.
 | Solve for a return | [`fin_xirr`](https://leonardovida.github.io/duckdb-finance/function-reference/#fin_xirr), `fin_irr` | XIRR uses actual dates and a 365-day year. IRR returns a rate per equal period. |
 | Value a bond | [`fin_bond_price`](https://leonardovida.github.io/duckdb-finance/function-reference/#fin_bond_price), `fin_bond_ytm`, `fin_dv01` | Match coupon frequency, face value and the regular payment schedule. |
 | Measure portfolio risk | [`fin_portfolio_vol`](https://leonardovida.github.io/duckdb-finance/function-reference/#fin_portfolio_vol), `fin_cov_matrix` | Align weights with matrix labels. See the [complete covariance workflow](examples/pairwise_covariance.sql). |
+| Test a signal | `fin_cs_zscore`, `fin_cs_weight`, `fin_backtest`, `fin_performance` | One CTE per `fin_cs_*` step. Weights earn the next date's return. See [playbook 7](docs/playbooks.md). |
 | Build a time series | [`fin_rsi`](https://leonardovida.github.io/duckdb-finance/function-reference/#fin_rsi), `fin_ema`, `fin_vwap` | Use an ordered window for a series and an ordered aggregate for the last indicator value. |
 | Adapt source data | [`fin_normalize_ohlcv`](https://leonardovida.github.io/duckdb-finance/function-reference/#fin_normalize_ohlcv), `fin_calendar` | Call table functions in `FROM`. See [input schemas](docs/data_source_compatibility.md). |
 

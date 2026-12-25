@@ -5580,3 +5580,77 @@ SELECT
   assert_near('sharpe next to other aggregates', g.sharpe, u.sharpe, 1e-12)
 FROM (SELECT fin_sortino(r) AS sortino, fin_outlier_count(r) AS outliers, fin_sharpe(r) AS sharpe, count(r) FROM long_group GROUP BY i < 0) g,
      (SELECT (SELECT fin_sortino(r) FROM long_group) AS sortino, (SELECT fin_sharpe(r) FROM long_group) AS sharpe) u;
+
+-- Cross-sectional helpers against pandas groupby results; NULL and infinite values stay out of the group.
+CREATE TEMP TABLE cross_section AS SELECT * FROM (VALUES
+  (1, 'A', 'x', 1.0), (1, 'B', 'x', 2.0), (1, 'C', 'y', 2.0), (1, 'D', 'y', 7.0), (1, 'E', 'y', NULL), (1, 'F', 'y', 'inf'::DOUBLE),
+  (2, 'A', 'x', 5.0), (2, 'B', 'x', 5.0), (3, 'A', 'x', 4.0)) t(d, asset, sector, x);
+SELECT
+  assert_eq('cs demean', list(fin_cs_demean ORDER BY d, asset), [-2.0, -1.0, -1.0, 4.0, NULL, NULL, 0.0, 0.0, 0.0]),
+  assert_eq('cs demean by date and sector', list(sector_neutral ORDER BY d, asset), [-0.5, 0.5, -2.5, 2.5, NULL, NULL, 0.0, 0.0, 0.0]),
+  assert_near('cs zscore', max(z), 4 / sqrt(22.0 / 3), 1e-15),
+  assert_eq('cs zscore without dispersion', count(z), 4::BIGINT),
+  assert_eq('cs rank', list(pct ORDER BY d, asset), [0.25, 0.625, 0.625, 1.0, NULL, NULL, 0.75, 0.75, 1.0]),
+  assert_eq('cs winsorize', list(clipped ORDER BY d, asset), [1.75, 2.0, 2.0, 3.25, NULL, NULL, 5.0, 5.0, 4.0]),
+  assert_near('cs weight gross', sum(abs(w)) FILTER (WHERE d = 1), 2.0, 1e-15),
+  assert_eq('cs weight', list(w ORDER BY d, asset), [2 / 12.0, 4 / 12.0, 4 / 12.0, 14 / 12.0, NULL, NULL, 1.0, 1.0, 2.0])
+FROM (SELECT *, fin_cs_demean(x, d) AS fin_cs_demean, fin_cs_demean(x, (d, sector)) AS sector_neutral, fin_cs_zscore(x, d) AS z,
+        fin_cs_rank(x, d) AS pct, fin_cs_winsorize(x, d, 0.25, 0.75) AS clipped, fin_cs_weight(x, d, 2) AS w
+      FROM cross_section);
+SELECT assert_eq('cs weight of a zero signal', fin_cs_weight(x, 1), NULL) FROM (VALUES (0.0), (0.0)) t(x);
+
+-- Every summary field equals its own function.
+SELECT
+  assert_eq('performance observations', p.observations, n),
+  assert_near('performance sharpe', p.sharpe, sharpe, 1e-14),
+  assert_near('performance sortino', p.sortino, sortino, 1e-14),
+  assert_near('performance calmar', p.calmar, calmar, 1e-13),
+  assert_near('performance drawdown', p.max_drawdown, mdd, 1e-15),
+  assert_near('performance cvar', p.cvar_95, cvar, 1e-15),
+  assert_near('performance alpha', p.alpha, alpha, 1e-14),
+  assert_near('performance information ratio', p.information_ratio, ir, 1e-13),
+  assert_eq('performance without a benchmark', solo.beta, NULL),
+  assert_eq('performance without a benchmark keeps the rest', solo.cagr IS NOT NULL AND solo.alpha IS NULL AND solo.tracking_error IS NULL, true)
+FROM (SELECT fin_performance(r, i, b, 0.02, 12) AS p, fin_performance(r, i) AS solo, count(r) AS n, fin_sharpe(r, 0.02, 12) AS sharpe,
+        fin_sortino(r, 0.02, 12) AS sortino, fin_calmar(r, i, annualization := 12) AS calmar, fin_max_drawdown(r ORDER BY i) AS mdd,
+        fin_cvar(r) AS cvar, fin_alpha(r, b, 0.02, 12) AS alpha, fin_information_ratio(r, b, 12) AS ir
+      FROM (SELECT i, 0.03 * sin(i * 1.7) + 0.004 AS r, 0.02 * sin(i * 1.7 + 0.3) AS b FROM range(60) t(i)));
+SELECT assert_eq('performance of no rows', fin_performance(r, i).sharpe, NULL) FROM (SELECT 1 AS i, 0.1 AS r WHERE false);
+
+SELECT
+  assert_near('xirr agg matches list form', fin_xirr_agg(amount, d), fin_xirr([-100.0, 50.0, 60.0], [DATE '2026-01-01', DATE '2026-07-01', DATE '2027-01-01']), 1e-14),
+  assert_near('irr agg orders by period', fin_irr_agg(amount, d), fin_irr([-100.0, 50.0, 60.0]), 1e-14)
+FROM (VALUES (DATE '2027-01-01', 60.0), (DATE '2026-01-01', -100.0), (NULL, 5.0), (DATE '2026-03-01', NULL), (DATE '2026-07-01', 50.0)) t(d, amount);
+SELECT assert_eq('xirr agg without rows', fin_xirr_agg(amount, d), NULL), assert_eq('irr agg without rows', fin_irr_agg(amount, d), NULL)
+FROM (SELECT DATE '2026-01-01' AS d, 1.0 AS amount WHERE false);
+
+-- Backtest by hand. A is bought on day 1 (earning from day 2), B is short from day 2 (day 3) and leaves the table on day 4.
+CREATE TEMP TABLE backtest_weights AS SELECT * FROM (VALUES
+  (0, 'A', NULL, 0.5), (1, 'A', 1.0, 0.5), (2, 'A', 0.5, 0.10), (2, 'B', -0.5, 0.20), (3, 'A', 0.5, 0.02), (3, 'B', -0.5, -0.04),
+  (4, 'A', 0.5, NULL), (5, 'A', 0.5, 0.01)) t(d, asset, w, r);
+SELECT
+  assert_eq('backtest starts with the first position', list(d ORDER BY d), [2, 3, 4, 5]),
+  assert_true('backtest gross return', list_max(list_transform(list_zip(list(gross_return ORDER BY d), [0.10, 0.03, 0.0, 0.005]), lambda p: abs(p[1] - p[2]))) < 1e-15),
+  assert_eq('backtest turnover', list(turnover ORDER BY d), [0.5, 0.5, 0.0, 0.25]),
+  assert_true('backtest cost', list_max(list_transform(list_zip(list(cost ORDER BY d), [0.001, 0.001, 0.0, 0.0005]), lambda p: abs(p[1] - p[2]))) < 1e-15),
+  assert_near('backtest nav', last(nav ORDER BY d), 1.099 * 1.029 * 1.0045, 1e-14),
+  assert_eq('backtest exposures', list([long_exposure, short_exposure] ORDER BY d), [[1.0, 0.0], [0.5, -0.5], [0.5, -0.5], [0.5, 0.0]]),
+  assert_eq('backtest counts', list([positions, missing_returns] ORDER BY d), [[1, 0], [2, 0], [2, 2], [1, 0]])
+FROM fin_backtest('backtest_weights', 'd', 'asset', 'w', 'r', cost_bps := 10);
+SELECT
+  assert_near('backtest without lag', first(gross_return ORDER BY d), 0.5, 1e-15),
+  assert_eq('backtest without cost', max(cost), 0.0),
+  assert_eq('backtest of no positions', (SELECT count(*) FROM fin_backtest('(SELECT d, asset, 0.0 AS w, r FROM backtest_weights)', 'd', 'asset', 'w', 'r')), 0::BIGINT)
+FROM fin_backtest('backtest_weights', 'd', 'asset', 'w', 'r', 0, 0);
+
+-- Weights are matched by asset name, in any row order, and the contributions add up.
+SELECT
+  assert_eq('risk table assets', list(asset ORDER BY asset), ['A00', 'A03', 'A05', 'ZZZ']),
+  assert_near('risk table adds up', sum(component_vol), any_value(vol), 1e-14),
+  assert_near('risk table shares', sum(risk_share), 1.0, 1e-14),
+  assert_near('risk table standalone', max(volatility) FILTER (WHERE asset = 'A03'), any_value(a03), 1e-14),
+  assert_eq('risk table zero weight', max(component_vol) FILTER (WHERE asset = 'ZZZ'), 0.0)
+FROM fin_portfolio_risk_table('(FROM (VALUES (''A05'', 0.2), (''ZZZ'', 0), (''A00'', 0.5), (''A03'', -0.3)) t(asset, weight))', 'asset', 'weight',
+    '(SELECT d, asset AS id, r FROM wide_panel)', 'd', 'r', 12, returns_asset_col := 'id'),
+  (SELECT fin_volatility(p, 12) AS vol FROM (SELECT d, sum(r * CASE asset WHEN 'A05' THEN 0.2 WHEN 'A00' THEN 0.5 ELSE -0.3 END) AS p FROM wide_panel WHERE asset IN ('A00', 'A03', 'A05') GROUP BY d)),
+  (SELECT fin_volatility(r, 12) AS a03 FROM wide_panel WHERE asset = 'A03');

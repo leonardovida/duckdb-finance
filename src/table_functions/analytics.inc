@@ -126,6 +126,113 @@ static unique_ptr<TableRef> PortfolioVarianceTableBindReplace(ClientContext &con
 	return ParseSubquery(context, query);
 }
 
+static unique_ptr<TableRef> PortfolioRiskTableBindReplace(ClientContext &context, TableFunctionBindInput &input) {
+	const string function_name = "fin_portfolio_risk_table";
+	auto weights_table = SqlSourceArg(input, 0, function_name, "weights_table");
+	auto asset = SqlColumnArg(input, 1, function_name, "asset_col");
+	auto weight = SqlColumnArg(input, 2, function_name, "weight_col");
+	auto returns_table = SqlSourceArg(input, 3, function_name, "returns_table");
+	auto date = SqlColumnArg(input, 4, function_name, "date_col");
+	auto ret = SqlColumnArg(input, 5, function_name, "return_col");
+	const auto annualization =
+	    input.inputs.size() > 6 ? RequireFiniteDouble(input.inputs[6], function_name, "annualization") : 252.0;
+	if (!(annualization > 0.0)) {
+		throw InvalidInputException("%s: annualization must be positive and finite", function_name);
+	}
+	auto returns_asset = OptionalNamedColumn(input, "returns_asset_col", function_name);
+	if (returns_asset.empty()) {
+		returns_asset = asset;
+	}
+	// The covariance only covers held assets, and weights are matched to it by asset name.
+	auto query = StringUtil::Format(
+	    "WITH __finance_weights AS ("
+	    "  SELECT %s::VARCHAR AS label, any_value(%s) AS asset, CASE WHEN count(*) > 1 THEN "
+	    "    error('fin_portfolio_risk_table: duplicate weight for asset ' || %s::VARCHAR) "
+	    "    ELSE coalesce(any_value(%s::DOUBLE), 0.0) END AS weight "
+	    "  FROM %s WHERE %s IS NOT NULL GROUP BY 1"
+	    "), __finance_cov AS ("
+	    "  SELECT fin_cov_matrix(%s, %s, %s::DOUBLE) AS m FROM %s "
+	    "  WHERE %s::VARCHAR IN (SELECT label FROM __finance_weights WHERE weight <> 0) AND %s IS NOT NULL"
+	    "), __finance_labels AS ("
+	    "  SELECT unnest(m.labels) AS label, generate_subscripts(m.labels, 1) AS idx FROM __finance_cov"
+	    "), __finance_vector AS ("
+	    "  SELECT list(w.weight ORDER BY l.idx) AS w FROM __finance_labels l JOIN __finance_weights w USING (label)"
+	    "), __finance_risk AS ("
+	    "  SELECT unnest(m.labels) AS label, unnest(list_transform(m.matrix, lambda x, i: x[i])) AS variance, "
+	    "    unnest(fin_marginal_risk(w, m.matrix)) / nullif(fin_portfolio_vol(w, m.matrix), 0) AS marginal_vol "
+	    "  FROM __finance_cov, __finance_vector"
+	    ") "
+	    "SELECT asset AS %s, weight AS %s, CASE WHEN weight <> 0 AND variance IS NULL THEN "
+	    "    error('fin_portfolio_risk_table: covariance is undefined for asset ' || label || ' (needs finite returns, "
+	    "unique (date, asset) rows and at least two dates shared with every other held asset)') "
+	    "    ELSE sqrt(variance * %s) END AS volatility, marginal_vol * sqrt(%s) AS marginal_vol, "
+	    "  coalesce(weight * marginal_vol, 0.0) * sqrt(%s) AS component_vol, "
+	    "  coalesce(weight * marginal_vol, 0.0) / nullif(fsum(weight * marginal_vol) OVER (), 0) AS risk_share "
+	    "FROM __finance_weights LEFT JOIN __finance_risk USING (label) ORDER BY asset",
+	    asset, asset, asset, weight, weights_table, asset, date, returns_asset, ret, returns_table, returns_asset, ret,
+	    asset, weight, DoubleLiteral(annualization), DoubleLiteral(annualization), DoubleLiteral(annualization));
+	return ParseSubquery(context, query);
+}
+
+static unique_ptr<TableRef> BacktestBindReplace(ClientContext &context, TableFunctionBindInput &input) {
+	const string function_name = "fin_backtest";
+	auto table = SqlSourceArg(input, 0, function_name);
+	auto date = SqlColumnArg(input, 1, function_name, "date_col");
+	auto asset = SqlColumnArg(input, 2, function_name, "asset_col");
+	auto weight = SqlColumnArg(input, 3, function_name, "weight_col");
+	auto ret = SqlColumnArg(input, 4, function_name, "return_col");
+	const auto cost_bps = input.inputs.size() > 5 ? RequireFiniteDouble(input.inputs[5], function_name, "cost_bps") : 0.0;
+	const auto lag = input.inputs.size() > 6 ? RequireInteger(input.inputs[6], function_name, "lag") : 1;
+	if (cost_bps < 0.0) {
+		throw InvalidInputException("%s: cost_bps must be non-negative", function_name);
+	}
+	if (lag < 0 || lag > 1000000) {
+		throw InvalidInputException("%s: lag must be between 0 and 1000000", function_name);
+	}
+	// A weight opens its position lag dates later and closes it one date after that, so an asset
+	// that leaves the table is sold and a gap in one asset does not stretch its holding period.
+	auto query = StringUtil::Format(
+	    "WITH __finance_src AS ("
+	    "  SELECT %s AS d, %s AS a, coalesce(%s::DOUBLE, 0.0) AS w, %s::DOUBLE AS r FROM %s "
+	    "  WHERE %s IS NOT NULL AND %s IS NOT NULL"
+	    "), __finance_dates AS MATERIALIZED ("
+	    "  SELECT d, row_number() OVER (ORDER BY d) AS i FROM (SELECT DISTINCT d FROM __finance_src)"
+	    "), __finance_rows AS ("
+	    "  SELECT i, a, w, r FROM __finance_src JOIN __finance_dates USING (d)"
+	    "), __finance_events AS ("
+	    "  SELECT i + %lld AS i, a, w AS held, w AS traded, NULL::DOUBLE AS r, 1 AS n FROM __finance_rows "
+	    "  UNION ALL SELECT i + %lld + 1, a, 0.0, -w, NULL, 0 FROM __finance_rows "
+	    "  UNION ALL SELECT i, a, 0.0, 0.0, r, 0 FROM __finance_rows"
+	    "), __finance_positions AS ("
+	    "  SELECT i, CASE WHEN sum(n) > 1 THEN error('fin_backtest: duplicate row for asset ' || a::VARCHAR || "
+	    "    ' on one date') ELSE sum(held) END AS held, sum(traded) AS traded, any_value(r) AS r "
+	    "  FROM __finance_events GROUP BY i, a"
+	    "), __finance_days AS ("
+	    "  SELECT i, coalesce(fsum(held * r) FILTER (WHERE held <> 0), 0.0) AS gross_return, "
+	    "    fsum(abs(traded)) AS traded, "
+	    "    coalesce(fsum(held) FILTER (WHERE held > 0), 0.0) AS long_exposure, "
+	    "    coalesce(fsum(held) FILTER (WHERE held < 0), 0.0) AS short_exposure, "
+	    "    count(*) FILTER (WHERE held <> 0) AS positions, "
+	    "    count(*) FILTER (WHERE held <> 0 AND r IS NULL) AS missing_returns "
+	    "  FROM __finance_positions GROUP BY i"
+	    "), __finance_net AS ("
+	    "  SELECT d, i, gross_return, traded / 2 AS turnover, traded * %s AS cost, "
+	    "    gross_return - traded * %s AS net_return, long_exposure, short_exposure, positions, missing_returns "
+	    "  FROM __finance_dates JOIN __finance_days USING (i) "
+	    "  WHERE i >= (SELECT min(i) FROM __finance_days WHERE positions > 0)"
+	    ") "
+	    "SELECT d AS %s, finance_finite_internal(gross_return) AS gross_return, "
+	    "  finance_finite_internal(turnover) AS turnover, finance_finite_internal(cost) AS cost, "
+	    "  finance_finite_internal(net_return) AS net_return, fin_nav(net_return) OVER __finance_running AS nav, "
+	    "  fin_drawdown(net_return) OVER __finance_running AS drawdown, "
+	    "  finance_finite_internal(long_exposure) AS long_exposure, "
+	    "  finance_finite_internal(short_exposure) AS short_exposure, positions, missing_returns "
+	    "FROM __finance_net WINDOW __finance_running AS (ORDER BY i ROWS UNBOUNDED PRECEDING) ORDER BY i",
+	    date, asset, weight, ret, table, date, asset, static_cast<long long>(lag), static_cast<long long>(lag),
+	    DoubleLiteral(cost_bps / 10000.0), DoubleLiteral(cost_bps / 10000.0), date);
+	return ParseSubquery(context, query);
+}
+
 static unique_ptr<TableRef> FactorReportBindReplace(ClientContext &context, TableFunctionBindInput &input) {
 	const string function_name = "fin_factor_report";
 	auto table = SqlSourceArg(input, 0, function_name);

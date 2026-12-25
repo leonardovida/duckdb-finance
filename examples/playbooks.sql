@@ -128,3 +128,54 @@ SELECT
   'tick_bars' AS playbook,
   *
 FROM fin_tick_bars('ticks', 'ts', 'price', 2);
+
+CREATE OR REPLACE TEMP TABLE prices AS
+SELECT DATE '2025-01-01' + d::INTEGER AS date, 'S' || a AS symbol,
+  CASE WHEN a < 4 THEN 'tech' ELSE 'energy' END AS sector,
+  100 * exp(0.0004 * d + 0.10 * sin(d / (12.0 + a) + a) + 0.01 * sin(d * (a + 2.3))) AS close
+FROM range(260) t(d), range(8) s(a);
+
+CREATE OR REPLACE TEMP TABLE book AS
+WITH features AS (
+  SELECT date, symbol, sector,
+    fin_simple_return(close, lag(close) OVER w) AS ret,
+    fin_simple_return(close, lag(close, 20) OVER w) AS momentum
+  FROM prices
+  WINDOW w AS (PARTITION BY symbol ORDER BY date)
+), scored AS (
+  SELECT *, fin_cs_zscore(momentum, (date, sector)) AS score FROM features
+)
+SELECT date, symbol, ret, fin_cs_weight(score, date) AS weight FROM scored;
+
+CREATE OR REPLACE TEMP TABLE pnl AS
+FROM fin_backtest('book', 'date', 'symbol', 'weight', 'ret', cost_bps := 5);
+
+SELECT
+  'signal_performance' AS playbook,
+  round(p.total_return, 6) AS total_return,
+  round(p.sharpe, 6) AS sharpe,
+  round(p.max_drawdown, 6) AS max_drawdown
+FROM (SELECT fin_performance(net_return, date) AS p FROM pnl);
+
+SELECT
+  'risk_by_name' AS playbook,
+  symbol,
+  round(weight, 6) AS weight,
+  round(risk_share, 6) AS risk_share
+FROM fin_portfolio_risk_table('(FROM book WHERE date = (SELECT max(date) FROM book))', 'symbol', 'weight', 'book', 'date', 'ret')
+ORDER BY symbol;
+
+CREATE OR REPLACE TEMP TABLE flows AS
+SELECT * FROM (VALUES
+  ('Alpha', DATE '2021-03-31', -40.0), ('Alpha', DATE '2023-06-30', 12.0), ('Alpha', DATE '2025-12-31', 85.0),
+  ('Beta',  DATE '2022-01-15', -25.0), ('Beta',  DATE '2022-09-30', -10.0), ('Beta',  DATE '2025-12-31', 31.0)
+) AS t(deal, flow_date, amount);
+
+SELECT
+  'deal_returns' AS playbook,
+  coalesce(deal, 'Fund') AS deal,
+  round(sum(amount) FILTER (WHERE amount > 0) / -sum(amount) FILTER (WHERE amount < 0), 6) AS multiple,
+  round(fin_xirr_agg(amount, flow_date), 6) AS irr
+FROM flows
+GROUP BY ROLLUP (deal)
+ORDER BY deal NULLS LAST;
