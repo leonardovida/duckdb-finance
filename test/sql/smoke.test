@@ -1017,3 +1017,23 @@ statement error
 SELECT sum(component_vol) FROM fin_portfolio_risk_table('(FROM (VALUES (''A'', 0.5), (''B'', 0.5)) t(a, w))', 'a', 'w', '(FROM (VALUES (1, ''A'', 0.1), (2, ''A'', 0.2)) t(d, a, r))', 'd', 'r')
 ----
 fin_portfolio_risk_table: covariance is undefined for asset B
+
+statement error
+SELECT * FROM fin_rebalance_trades('(SELECT ''A'' AS asset, 0.5 AS weight)', '(SELECT ''A'' AS asset, NULL AS weight)', '(SELECT ''A'' AS asset, 10.0 AS price)')
+----
+fin_rebalance_trades: weight must be a finite number, but it is NULL or non-finite for asset A in target weights
+
+statement error
+SELECT * FROM fin_rebalance_trades('(SELECT ''A'' AS asset, 0.5 AS weight)', '(SELECT ''A'' AS asset, 1.0 AS weight)', '(SELECT ''A'' AS asset, -10.0 AS price)')
+----
+fin_rebalance_trades: price must not be negative, but it is for asset A
+
+statement error
+SELECT * FROM fin_portfolio_variance_table('(SELECT ''A'' AS a, NULL AS w)', 'a', 'w', '(SELECT ''A'' AS i, ''A'' AS j, 0.04 AS c)', 'i', 'j', 'c')
+----
+fin_portfolio_variance_table: weight is NULL for asset A
+
+statement error
+SELECT * FROM fin_portfolio_variance_table('(SELECT unnest([''A'', ''B'']) AS a, 0.5 AS w)', 'a', 'w', '(FROM (VALUES (''A'', ''A'', 0.04), (''B'', ''B'', 0.09), (''A'', ''B'', NULL)) t(i, j, c))', 'i', 'j', 'c')
+----
+fin_portfolio_variance_table: covariance is NULL for pair

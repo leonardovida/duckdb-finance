@@ -635,10 +635,33 @@ struct TwoSampleBase : public StatHistoryBase {
 	}
 };
 
-// Two-sample Kolmogorov-Smirnov: D = sup |F_x - F_y|; p-value from the
-// Kolmogorov limit distribution with Stephens' small-sample correction,
-// Q_KS((sqrt(ne) + 0.12 + 0.11 / sqrt(ne)) * D), ne = n m / (n + m).
+// Exact two-sided two-sample Kolmogorov-Smirnov p-value for untied samples of sizes n and m, where
+// distance = n m D: the probability that a uniformly random lattice path from (0, 0) to (n, m) reaches a point with
+// |i m - j n| >= distance. Every term is non-negative, so small p-values keep their precision.
+static double StatKolmogorovExact(idx_t n, idx_t m, int64_t distance) {
+	if (distance <= 0) {
+		return 1.0;
+	}
+	const auto rows = static_cast<int64_t>(n), columns = static_cast<int64_t>(m);
+	std::vector<double> reached(m + 1, 0.0);
+	for (int64_t i = 0; i <= rows; i++) {
+		for (int64_t j = 0; j <= columns; j++) {
+			if (std::llabs(i * columns - j * rows) >= distance) {
+				reached[j] = 1.0;
+			} else if (j > 0) {
+				const double from_row = i > 0 ? double(i) / double(i + j) : 0.0;
+				reached[j] = from_row * reached[j] + (1.0 - from_row) * reached[j - 1];
+			}
+		}
+	}
+	return std::min(1.0, reached[m]);
+}
+
+// Two-sample Kolmogorov-Smirnov: D = sup |F_x - F_y|. The p-value is exact up to EXACT_LIMIT sample pairs
+// (scipy.stats.ks_2samp(method='exact')). Above that it comes from the Kolmogorov limit distribution with Stephens'
+// small-sample correction, Q_KS((sqrt(ne) + 0.12 + 0.11 / sqrt(ne)) * D), ne = n m / (n + m).
 struct KSTestOperation : public TwoSampleBase {
+	static constexpr idx_t EXACT_LIMIT = 1000000;
 	static vector<string> FieldNames() {
 		return {"stat", "pvalue"};
 	}
@@ -657,6 +680,8 @@ struct KSTestOperation : public TwoSampleBase {
 		const double n = double(x.size()), m = double(y.size());
 		idx_t i = 0, j = 0;
 		double d = 0.0;
+		const bool exact = x.size() <= EXACT_LIMIT / y.size();
+		int64_t distance = 0;
 		while (i < x.size() && j < y.size()) {
 			double value = std::min(x[i], y[j]);
 			while (i < x.size() && x[i] == value) {
@@ -666,10 +691,18 @@ struct KSTestOperation : public TwoSampleBase {
 				j++;
 			}
 			d = std::max(d, std::fabs(double(i) / n - double(j) / m));
+			if (exact) {
+				distance = std::max<int64_t>(distance, std::llabs(static_cast<int64_t>(i * y.size()) -
+				                                                  static_cast<int64_t>(j * x.size())));
+			}
+		}
+		out[0] = d;
+		if (exact) {
+			out[1] = StatKolmogorovExact(x.size(), y.size(), distance);
+			return true;
 		}
 		const double ne = n * m / (n + m);
 		const double sqrt_ne = std::sqrt(ne);
-		out[0] = d;
 		out[1] = StatKolmogorovSurvival((sqrt_ne + 0.12 + 0.11 / sqrt_ne) * d);
 		return true;
 	}
@@ -1812,6 +1845,9 @@ struct GarchFitOperation : public OrderedSeriesBase<1> {
 			return f;
 		}
 		double inv[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+		// Without volatility clustering the likelihood is flat along a ridge that runs off to infinity in u.
+		constexpr idx_t MAX_STALLED = 10;
+		idx_t stalled = 0;
 		for (idx_t iteration = 0; iteration < 1000; iteration++) {
 			double gnorm = std::max(std::fabs(grad[0]), std::max(std::fabs(grad[1]), std::fabs(grad[2])));
 			if (gnorm < 1e-12) {
@@ -1869,6 +1905,10 @@ struct GarchFitOperation : public OrderedSeriesBase<1> {
 						inv[i][j] += ((sy + yhy) * s[i] * s[j]) / (sy * sy) - (hy[i] * s[j] + s[i] * hy[j]) / sy;
 					}
 				}
+			}
+			stalled = improvement <= 1e-13 * std::max(1.0, std::fabs(f)) ? stalled + 1 : 0;
+			if (stalled >= MAX_STALLED) {
+				break;
 			}
 			if (improvement <= 1e-16 * std::max(1.0, std::fabs(f)) &&
 			    std::max(std::fabs(s[0]), std::max(std::fabs(s[1]), std::fabs(s[2]))) < 1e-12) {

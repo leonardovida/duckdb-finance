@@ -94,9 +94,9 @@ function is called.
 
 | Kind | Count | Call shape | Notes |
 |---|---|---|---|
-| `scalar` | 149 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
-| `aggregate` | 100 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
-| `macro` | 134 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
+| `scalar` | 160 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
+| `aggregate` | 116 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
+| `macro` | 136 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
 | `table` | 33 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
 
 ## Conventions That Apply Everywhere
@@ -164,6 +164,8 @@ the result.
    windowed parts instead:
    `fin_cagr(r) OVER w / nullif(abs(fin_max_drawdown(r) OVER w), 0)`.
    The conventions in the function reference list the macros that do run.
+   Grouped calls to a macro reject `FILTER`, `DISTINCT` and `ORDER BY`; filter
+   inside the argument instead: `fin_win_rate(CASE WHEN r <> 0 THEN r END)`.
 8. **Struct results.** Functions such as `fin_bsm_greeks`, `fin_macd`, and
    `fin_bbands` return a `STRUCT`. Read a field with
    `(fin_bsm_greeks(spec)).delta`, or expand with `SELECT unnest(...)`.

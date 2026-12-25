@@ -673,6 +673,10 @@ struct StudentT {
 	double log_norm;
 };
 
+//! Above this many degrees of freedom the incomplete beta fraction loses digits, and Wallace's normal transform
+//! z = (1 - 1/(4 df)) sqrt(df log(1 + x^2 / df)) is accurate to about 1/df^2.
+static constexpr double STUDENT_T_NORMAL_DF = 1e7;
+
 static double StudentTCDF(double x, double df) {
 	if (std::isnan(x) || !(df > 0.0)) {
 		return FIN_NAN;
@@ -683,7 +687,13 @@ static double StudentTCDF(double x, double df) {
 	if (std::isinf(x)) {
 		return x > 0.0 ? 1.0 : 0.0;
 	}
-	const double lower = StudentT(df).LowerTail(-std::fabs(x));
+	double lower;
+	if (df > STUDENT_T_NORMAL_DF) {
+		const double ratio = x / std::sqrt(df);
+		lower = NormCDF(-(1.0 - 0.25 / df) * std::sqrt(df * std::log1p(ratio * ratio)));
+	} else {
+		lower = StudentT(df).LowerTail(-std::fabs(x));
+	}
 	return x > 0.0 ? 1.0 - lower : lower;
 }
 
@@ -761,6 +771,10 @@ static double StudentTInv(double p, double df) {
 	}
 	if (df == 2.0) {
 		return (2.0 * p - 1.0) / std::sqrt(2.0 * p * (1.0 - p));
+	}
+	if (df > STUDENT_T_NORMAL_DF) {
+		const double z = NormInv(p) / (1.0 - 0.25 / df);
+		return -std::sqrt(df * std::expm1(z * z / df));
 	}
 	const StudentT dist(df);
 	auto eval = [&](double x) {

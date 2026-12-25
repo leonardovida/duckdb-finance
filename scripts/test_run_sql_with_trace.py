@@ -1,6 +1,6 @@
 import unittest
 
-from run_sql_with_trace import profile_path, split_statements, sql_literal
+from run_sql_with_trace import DONE_MARKER, last_finished_statement, profile_path, split_statements, sql_literal
 from pathlib import Path
 
 
@@ -67,6 +67,11 @@ class StatementSplittingTests(unittest.TestCase):
         output = Path("/tmp/profile.json")
         self.assertEqual(profile_path(output, 2), Path("/tmp/profile.json.d/statement-0002.json"))
         self.assertNotEqual(profile_path(output, 1), profile_path(output, 2))
+
+    def test_last_finished_statement_reads_the_marker_lines(self):
+        output = f"\u2502 1 \u2502\n{DONE_MARKER}1\n{DONE_MARKER}9\r\n{DONE_MARKER}10\nvalue {DONE_MARKER}99\n"
+        self.assertEqual(last_finished_statement(output), 10)
+        self.assertEqual(last_finished_statement(""), 0)
 
 
 if __name__ == "__main__":

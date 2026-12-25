@@ -18,7 +18,7 @@ static unique_ptr<TableRef> PortfolioOptimizeTableBindReplace(ClientContext &con
 	auto query = StringUtil::Format(
 	    "WITH __finance_src AS ("
 	    "  SELECT %s AS __finance_asset, %s AS __finance_date, %s::DOUBLE AS __finance_ret FROM %s "
-	    "  WHERE %s IS NOT NULL"
+	    "  WHERE %s IS NOT NULL AND %s IS NOT NULL"
 	    "), __finance_cov AS ("
 	    "  SELECT fin_cov_matrix(__finance_date, __finance_asset, __finance_ret) AS m FROM __finance_src"
 	    "), __finance_labels AS ("
@@ -37,7 +37,7 @@ static unique_ptr<TableRef> PortfolioOptimizeTableBindReplace(ClientContext &con
 	    "unnest(CASE WHEN w IS NULL THEN error('fin_portfolio_optimize_table: covariance is undefined (needs "
 	    "finite returns, unique (date, asset) rows and at least two shared dates for every asset pair)') "
 	    "ELSE w END) AS weight FROM __finance_w ORDER BY asset_idx",
-	    asset, date, ret, table, asset, params);
+	    asset, date, ret, table, asset, date, params);
 	return ParseSubquery(context, query);
 }
 
@@ -65,7 +65,9 @@ static unique_ptr<TableRef> PortfolioReturnTableBindReplace(ClientContext &conte
 	    "  GROUP BY %s__finance_asset"
 	    ") "
 	    "SELECT %sfsum(__finance_weight * __finance_return) AS portfolio_return, fsum(__finance_weight) AS weight_sum, "
-	    "count(__finance_asset) AS asset_count "
+	    "count(__finance_asset) AS asset_count, "
+	    "count(*) FILTER (WHERE __finance_weight IS NULL OR (__finance_weight <> 0 AND __finance_return IS NULL)) "
+	    "AS missing_count "
 	    "FROM __finance_positions WHERE __finance_check IS NULL%s%s",
 	    date_group, date.empty() ? "" : " and date", date_select, asset, weight, ret, table, asset, date_group,
 	    date_output,
@@ -89,6 +91,7 @@ static unique_ptr<TableRef> PortfolioVarianceTableBindReplace(ClientContext &con
 	    "WITH __finance_weights AS ("
 	    "  SELECT %s::VARCHAR AS asset_id, CASE WHEN count(*) > 1 THEN "
 	    "    error('fin_portfolio_variance_table: duplicate weight for asset ' || %s::VARCHAR) "
+	    "    WHEN count(%s) = 0 THEN error('fin_portfolio_variance_table: weight is NULL for asset ' || %s::VARCHAR) "
 	    "    ELSE any_value(%s::DOUBLE) END AS weight "
 	    "  FROM %s WHERE %s IS NOT NULL GROUP BY 1"
 	    "), __finance_cov_input AS ("
@@ -107,7 +110,9 @@ static unique_ptr<TableRef> PortfolioVarianceTableBindReplace(ClientContext &con
 	    "  LEFT JOIN __finance_cov_input c ON c.asset_i = w.asset_id AND c.asset_j = w.asset_id "
 	    "  WHERE w.weight <> 0 AND c.covariance IS NULL"
 	    "), __finance_risk AS ("
-	    "  SELECT fsum(wi.weight * c.covariance * wj.weight) AS portfolio_variance "
+	    "  SELECT fsum(CASE WHEN wi.weight = 0 OR wj.weight = 0 THEN 0.0 WHEN c.covariance IS NULL THEN "
+	    "    error('fin_portfolio_variance_table: covariance is NULL for pair ' || c.asset_i || ', ' || c.asset_j) "
+	    "    ELSE wi.weight * c.covariance * wj.weight END) AS portfolio_variance "
 	    "  FROM __finance_cov c "
 	    "  JOIN __finance_weights wi ON wi.asset_id = c.asset_i "
 	    "  JOIN __finance_weights wj ON wj.asset_id = c.asset_j"
@@ -121,7 +126,8 @@ static unique_ptr<TableRef> PortfolioVarianceTableBindReplace(ClientContext &con
 	    "    WHEN (SELECT count(*) FROM __finance_weights) = 0 THEN NULL "
 	    "    ELSE coalesce(portfolio_variance, 0.0) END::DOUBLE AS portfolio_variance "
 	    "  FROM __finance_risk)",
-	    weight_asset, weight_asset, weight, weights_table, weight_asset, asset_i, asset_j, asset_i, asset_j, covariance,
+	    weight_asset, weight_asset, weight, weight_asset, weight, weights_table, weight_asset, asset_i, asset_j, asset_i,
+	    asset_j, covariance,
 	    covariance_table, asset_i, asset_j);
 	return ParseSubquery(context, query);
 }
@@ -259,18 +265,15 @@ static unique_ptr<TableRef> FactorReportBindReplace(ClientContext &context, Tabl
 	    "), __finance_factor_ranked AS ("
 	    "  SELECT *, "
 	    "    ntile(%lld) OVER (PARTITION BY __finance_date ORDER BY __finance_factor, __finance_asset) AS __finance_bucket, "
-	    "    rank() OVER (PARTITION BY __finance_date ORDER BY __finance_factor) "
-	    "      + (count(*) OVER (PARTITION BY __finance_date, __finance_factor) - 1) / 2.0 AS __finance_factor_rank, "
-	    "    rank() OVER (PARTITION BY __finance_date ORDER BY __finance_ret) "
-	    "      + (count(*) OVER (PARTITION BY __finance_date, __finance_ret) - 1) / 2.0 AS __finance_ret_rank "
+	    // Assets with equal factors share their mean return, so a tie across a bucket edge does not depend on names.
+	    "    avg(__finance_ret) OVER (PARTITION BY __finance_date, __finance_factor) AS __finance_tied_ret "
 	    "  FROM __finance_factor_source"
 	    "), __finance_factor_dates AS ("
 	    "  SELECT __finance_date, "
 	    "    CASE WHEN isfinite(corr(__finance_factor, __finance_ret)) THEN corr(__finance_factor, __finance_ret) END AS ic, "
-	    "    CASE WHEN isfinite(corr(__finance_factor_rank, __finance_ret_rank)) "
-	    "      THEN corr(__finance_factor_rank, __finance_ret_rank) END AS rank_ic, avg(__finance_ret) AS mean_return, "
-	    "    avg(__finance_ret) FILTER (WHERE __finance_bucket = %lld) "
-	    "      - avg(__finance_ret) FILTER (WHERE __finance_bucket = 1) AS quantile_spread, count(*) AS n "
+	    "    fin_rank_ic(__finance_factor, __finance_ret) AS rank_ic, avg(__finance_ret) AS mean_return, "
+	    "    avg(__finance_tied_ret) FILTER (WHERE __finance_bucket = %lld) "
+	    "      - avg(__finance_tied_ret) FILTER (WHERE __finance_bucket = 1) AS quantile_spread, count(*) AS n "
 	    "  FROM __finance_factor_ranked GROUP BY 1"
 	    ") "
 	    "SELECT avg(ic) AS ic, stddev_samp(ic) AS ic_std, avg(ic) / nullif(stddev_samp(ic), 0) AS ic_ir, "
@@ -305,8 +308,10 @@ static unique_ptr<TableRef> GarchFitBindReplace(ClientContext &context, TableFun
 	// Zero-mean GARCH(1,1) maximum likelihood over the rows ordered by order_col.
 	auto query = StringUtil::Format(
 	    "SELECT 1::BIGINT AS p, 1::BIGINT AS q, f.omega AS omega, f.alpha AS alpha, f.beta AS beta, "
-	    "f.alpha + f.beta AS persistence, f.omega / nullif(1.0 - f.alpha - f.beta, 0.0) AS unconditional_variance, "
-	    "sqrt(252.0 * f.omega / nullif(1.0 - f.alpha - f.beta, 0.0)) AS annualized_vol, f.loglik AS loglik, "
+	    // Next to persistence 1 the ratio is rounding noise, not a variance.
+	    "f.alpha + f.beta AS persistence, CASE WHEN f.alpha + f.beta <= 0.9999 THEN "
+	    "f.omega / (1.0 - f.alpha - f.beta) END AS unconditional_variance, "
+	    "sqrt(252.0 * unconditional_variance) AS annualized_vol, f.loglik AS loglik, "
 	    "f.nobs::BIGINT AS nobs "
 	    "FROM (SELECT finance_garch11_fit_internal(%s::DOUBLE, %s) AS f FROM %s)",
 	    ret, order, table);
@@ -349,11 +354,23 @@ static unique_ptr<TableRef> RebalanceTradesBindReplace(ClientContext &context, T
 	auto asset = NamedColumnOr(input, "asset_col", "asset", function_name);
 	auto weight = NamedColumnOr(input, "weight_col", "weight", function_name);
 	auto price = NamedColumnOr(input, "price_col", "price", function_name);
-	auto unique_rows = [&](const string &label, const string &value_column, const string &table) {
+	// Only an absent asset has weight 0: reading a NULL weight as 0 would sell the whole position.
+	auto weight_check = [&](const string &label) {
+		return StringUtil::Format(" WHEN count(%s) = 0 OR NOT bool_and(isfinite(%s::DOUBLE)) THEN "
+		                          "error('fin_rebalance_trades: weight must be a finite number, but it is NULL or "
+		                          "non-finite for asset ' || %s::VARCHAR || ' in %s')",
+		                          weight, weight, asset, label);
+	};
+	const auto price_check = StringUtil::Format(
+	    " WHEN bool_or(%s::DOUBLE < 0) THEN error('fin_rebalance_trades: price must not be negative, but it is for asset ' "
+	    "|| %s::VARCHAR)",
+	    price, asset);
+	auto unique_rows = [&](const string &label, const string &check, const string &value_column, const string &table) {
 		return StringUtil::Format(
 		    "SELECT %s AS asset, CASE WHEN count(*) > 1 THEN error('fin_rebalance_trades: duplicate asset ' || "
-		    "%s::VARCHAR || ' in %s') ELSE any_value(%s::DOUBLE) END AS value FROM %s WHERE %s IS NOT NULL GROUP BY 1",
-		    asset, asset, label, value_column, table, asset);
+		    "%s::VARCHAR || ' in %s')%s ELSE any_value(%s::DOUBLE) END AS value FROM %s WHERE %s IS NOT NULL "
+		    "GROUP BY 1",
+		    asset, asset, label, check, value_column, table, asset);
 	};
 	auto value_literal = DoubleLiteral(portfolio_value);
 	auto query = StringUtil::Format(
@@ -367,8 +384,9 @@ static unique_ptr<TableRef> RebalanceTradesBindReplace(ClientContext &context, T
 	    "       (target_weight - current_weight) * %s AS notional_delta, "
 	    "       ((target_weight - current_weight) * %s) / nullif(p.value, 0) AS quantity_delta "
 	    "FROM __finance_joined j LEFT JOIN __finance_prices p ON j.asset = p.asset ORDER BY j.asset",
-	    unique_rows("current weights", weight, current_table), unique_rows("target weights", weight, target_table),
-	    unique_rows("prices", price, price_table), asset, price, value_literal, value_literal);
+	    unique_rows("current weights", weight_check("current weights"), weight, current_table),
+	    unique_rows("target weights", weight_check("target weights"), weight, target_table),
+	    unique_rows("prices", price_check, price, price_table), asset, price, value_literal, value_literal);
 	return ParseSubquery(context, query);
 }
 

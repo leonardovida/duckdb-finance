@@ -1,3 +1,10 @@
+// NAV relative to its running peak after one return. Rounding can leave a full recovery (100 -> 97 -> 100) one ulp
+// below the peak, so values that close to it count as the peak.
+static double DrawdownNav(double nav, double r) {
+	nav *= 1.0 + r;
+	return nav >= 1.0 - 1e-12 ? 1.0 : nav;
+}
+
 struct DrawdownState {
 	bool isset;
 	bool invalid;
@@ -65,7 +72,7 @@ struct DrawdownOperationBase : public FinOperationDefaults {
 			return;
 		}
 		state.isset = true;
-		state.nav = std::min(1.0, state.nav * (1.0 + value));
+		state.nav = DrawdownNav(state.nav, value);
 		state.current_drawdown = state.nav - 1.0;
 		state.min_drawdown = std::min(state.min_drawdown, state.current_drawdown);
 		state.sum_drawdown += state.current_drawdown;
@@ -305,7 +312,7 @@ struct DrawdownRiskOperation : public FinOperationDefaults {
 		drawdowns.clear();
 		double nav = 1.0;
 		for (auto value : *state.values) {
-			nav = std::min(1.0, nav * (1.0 + value));
+			nav = DrawdownNav(nav, value);
 			drawdowns.push_back(1.0 - nav);
 		}
 		auto dar = FinContinuousQuantile(drawdowns, state.confidence);
@@ -336,7 +343,7 @@ struct DrawdownRiskOperation : public FinOperationDefaults {
 		if (!std::isfinite(value) || value < -1.0) {
 			return FinRankEntry::INVALID;
 		}
-		nav = std::min(1.0, nav * (1.0 + value));
+		nav = DrawdownNav(nav, value);
 		key = mass = 1.0 - nav;
 		return FinRankEntry::ENTRY;
 	}
