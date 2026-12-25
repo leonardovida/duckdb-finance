@@ -413,6 +413,14 @@ SELECT
 FROM (SELECT fin_american_greeks('put', 81.1, 100, 1, .05, .2) AS g);
 SELECT assert_true('american theta sign and gamma sign', bool_and(g.theta <= 0 AND g.gamma >= 0))
 FROM (SELECT fin_american_greeks(k, 60 + i / 10.0, 100, 1, .05, .2, .04) AS g FROM range(1000) t(i), (VALUES ('put'), ('call')) a(k));
+-- Low volatility with an exercise date inside the life: never below the best date known today, and it round-trips.
+SELECT
+  assert_near('american low vol interior exercise', fin_american_price('put', 60, 100, 10, .1, .01, .2), 41.674264, 1e-5),
+  assert_near('american low vol iv round trip',
+    fin_american_implied_vol('put', fin_american_price('put', 60, 100, 10, .1, .01, .2), 60, 100, 10, .1, .2), .01, 1e-5);
+SELECT assert_true('american price above deterministic exercise', bool_and(p >= z - 1e-12))
+FROM (SELECT fin_american_price(k, s, 100, t, .1, v, .2) AS p, fin_american_price(k, s, 100, t, .1, 0, .2) AS z
+      FROM (VALUES ('put'), ('call')) a(k), unnest([40, 60, 90, 100, 150]) b(s), unnest([.5, 5, 20]) c(t), unnest([.001, .01, .05]) d(v));
 -- Two exercise boundaries at a volatility too low for a CRR tree.
 SELECT
   assert_near('american two boundaries low vol', fin_american_price('put', 90, 100, 1, -.01, .001, -.05), 10, 1e-9),

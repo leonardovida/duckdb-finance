@@ -80,13 +80,14 @@ public:
 		static const GaussLegendreRule<PRICE_NODES> rule;
 		const double log_spot = std::log(spot);
 		double premium = 0.0;
-		for (idx_t i = 0; i < PRICE_NODES; i++) {
+		const idx_t panels = Panels();
+		for (idx_t i = 0; i < PRICE_NODES * panels; i++) {
 			// u = ttm sin^2(theta) makes both sqrt(u) and sqrt(ttm - u) smooth in theta.
-			const double theta = HALF_PI * rule.nodes[i];
+			const double theta = HALF_PI * (double(i / PRICE_NODES) + rule.nodes[i % PRICE_NODES]) / double(panels);
 			const double s = std::sin(theta);
 			const double c = std::cos(theta);
 			const PremiumTerms t(*this, log_spot, s, c);
-			const double weight = HALF_PI * rule.weights[i] * 2.0 * ttm * s * c;
+			const double weight = HALF_PI * rule.weights[i % PRICE_NODES] / double(panels) * 2.0 * ttm * s * c;
 			premium += weight * (rate * t.df_r * NormCDF(-t.dm) - q * spot * t.df_q * NormCDF(-t.dp));
 		}
 		return premium;
@@ -101,13 +102,14 @@ public:
 		const double width =
 		    std::min(std::max((log_spot - LogBoundary(1.0)) / (vol * std::sqrt(ttm)), 1e-8), 1.0);
 		const double v_max = std::asinh(HALF_PI / width);
-		for (idx_t i = 0; i < GREEK_NODES; i++) {
-			const double v = v_max * rule.nodes[i];
+		const idx_t panels = Panels();
+		for (idx_t i = 0; i < GREEK_NODES * panels; i++) {
+			const double v = v_max * (double(i / GREEK_NODES) + rule.nodes[i % GREEK_NODES]) / double(panels);
 			const double phi = width * std::sinh(v);
 			const double s = std::cos(phi);
 			const double c = std::sin(phi);
 			const PremiumTerms t(*this, log_spot, s, c);
-			const double weight = v_max * rule.weights[i] * width * std::cosh(v) * 2.0 * ttm * s * c;
+			const double weight = v_max * rule.weights[i % GREEK_NODES] / double(panels) * width * std::cosh(v) * 2.0 * ttm * s * c;
 			const double pdf_p = NormPDF(t.dp);
 			const double pdf_m = NormPDF(t.dm);
 			delta += weight * (-rate * t.df_r * pdf_m / (spot * t.st) - q * t.df_q * (NormCDF(-t.dp) - pdf_p / t.st));
@@ -124,6 +126,11 @@ private:
 	static constexpr idx_t MAX_ITERATIONS = 24;
 	static constexpr double TOLERANCE = 1e-5;
 	static constexpr double HALF_PI = 0.5 * FIN_PI;
+
+	//! Quadrature panels: the integrands turn into steps when the drift over the life outgrows the volatility.
+	idx_t Panels() const {
+		return 1 + idx_t(std::min(0.5 * std::fabs(rate - q) * std::sqrt(ttm) / vol, 63.0));
+	}
 
 	//! Black-Scholes terms between today and the boundary at time to expiry ttm * s^2, where c^2 + s^2 = 1.
 	struct PremiumTerms {
@@ -384,7 +391,8 @@ public:
 			out.delta += o.call ? premium - ratio * slope : slope;
 			out.gamma += o.call ? curvature * ratio * ratio / o.spot : curvature / o.strike;
 		}
-		out.price = std::max(out.price, std::max(out.european, intrinsic));
+		// Exercising at the best date known today is a lower bound, whatever the volatility.
+		out.price = std::max(out.price, std::max(out.european, AmericanZeroVolPrice(o)));
 		return IsFinite(out.price);
 	}
 
