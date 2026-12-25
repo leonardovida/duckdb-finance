@@ -626,7 +626,7 @@ SELECT
   assert_eq('variance swap infinite price', fin_variance_swap_strike(k, 'inf'::DOUBLE, v, 100, 1), NULL),
   assert_eq('implied forward all null', fin_implied_forward(k, NULL, NULL), NULL)
 FROM (SELECT IF(i = 3, NULL, 80.0 + 5 * i)::DOUBLE AS k, IF(i = 5, NULL, .2 + .001 * abs(i - 4))::DOUBLE AS v FROM range(10) t(i));
--- Sliding windows equal the same rows aggregated in a group.
+-- Sliding windows equal the same rows aggregated in a group. Only 17 windows reach close enough to the forward for a variance strike.
 CREATE OR REPLACE TEMP TABLE smile_rows AS
 SELECT k, c, p, .2 + .0005 * abs(k - 100) AS v FROM flat_chain WHERE k BETWEEN 80 AND 125;
 SELECT
@@ -634,7 +634,7 @@ SELECT
   assert_true('variance swap window', bool_and(w.s IS NOT DISTINCT FROM g.s)),
   assert_true('sabr fit window', bool_and(w.z IS NOT DISTINCT FROM g.z)),
   assert_true('svi fit window', bool_and(w.r IS NOT DISTINCT FROM g.r)),
-  assert_true('windows have results', count(w.f) > 40 AND count(w.s) > 20 AND count(w.z) > 40 AND count(w.r) > 40)
+  assert_true('windows have results', count(w.f) = 45 AND count(w.s) = 17 AND count(w.z) > 40 AND count(w.r) > 40)
 FROM (
   SELECT k, fin_implied_forward(k, c, p, .5) OVER win AS f, fin_variance_swap_strike(k, c, p, 100, .5, .05) OVER win AS s,
          fin_sabr_fit(k, v, 100, .5) OVER win AS z, fin_svi_fit(ln(k / 100), v * v * .5) OVER win AS r
