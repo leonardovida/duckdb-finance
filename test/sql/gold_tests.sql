@@ -605,6 +605,45 @@ SELECT
   assert_eq('svi negative variance', fin_svi_fit(k, -.04), NULL),
   assert_eq('sabr too few strikes', fin_sabr_fit(k, .2, 1, 1) FILTER (k < .3), NULL)
 FROM (SELECT *, fin_svi_fit(k, .04) OVER () AS f FROM (SELECT i / 10.0 AS k FROM range(1, 11) t(i))) GROUP BY f;
+-- Points from a slice that dips below zero: the fit stays non-negative and rmse is the residual alone.
+WITH points AS (
+  SELECT k, w FROM (SELECT -.7 + i * .1 AS k, -.02 + .1 * sqrt((-.7 + i * .1) ** 2 + .01) AS w FROM range(15) t(i)) WHERE w > 0
+), fit AS (SELECT fin_svi_fit(k, w) AS f FROM points)
+SELECT
+  assert_true('svi fit never negative', (SELECT bool_and(coalesce(fin_svi_total_variance(-2 + i / 1000.0, f.a, f.b, f.rho, f.m, f.sigma) >= 0, false)) FROM range(4001) g(i))),
+  assert_true('svi constrained fit is close', f.rmse < .01),
+  assert_near('svi rmse is the residual', f.rmse, (SELECT sqrt(avg((fin_svi_total_variance(k, f.a, f.b, f.rho, f.m, f.sigma) - w) ** 2)) FROM points), 1e-12)
+FROM fit;
+-- NULL rows are skipped, invalid points make the result NULL.
+SELECT
+  assert_eq('sabr fit skips null rows', fin_sabr_fit(k, v, 100, 1), fin_sabr_fit(k, v, 100, 1) FILTER (k IS NOT NULL AND v IS NOT NULL)),
+  assert_eq('svi fit skips null rows', fin_svi_fit(k / 100, v), fin_svi_fit(k / 100, v) FILTER (k IS NOT NULL AND v IS NOT NULL)),
+  assert_eq('sabr fit all null', fin_sabr_fit(NULL, v, 100, 1), NULL),
+  assert_eq('sabr fit zero vol', fin_sabr_fit(k, IF(k = 90, 0, v), 100, 1), NULL),
+  assert_eq('sabr fit negative strike', fin_sabr_fit(IF(k = 90, -k, k), v, 100, 1), NULL),
+  assert_eq('sabr fit infinite vol', fin_sabr_fit(k, IF(k = 90, 'inf'::DOUBLE, v), 100, 1), NULL),
+  assert_eq('implied forward negative price', fin_implied_forward(k, -v, v), NULL),
+  assert_eq('variance swap infinite price', fin_variance_swap_strike(k, 'inf'::DOUBLE, v, 100, 1), NULL),
+  assert_eq('implied forward all null', fin_implied_forward(k, NULL, NULL), NULL)
+FROM (SELECT IF(i = 3, NULL, 80.0 + 5 * i)::DOUBLE AS k, IF(i = 5, NULL, .2 + .001 * abs(i - 4))::DOUBLE AS v FROM range(10) t(i));
+-- Sliding windows equal the same rows aggregated in a group.
+CREATE OR REPLACE TEMP TABLE smile_rows AS
+SELECT k, c, p, .2 + .0005 * abs(k - 100) AS v FROM flat_chain WHERE k BETWEEN 80 AND 125;
+SELECT
+  assert_true('implied forward window', bool_and(w.f IS NOT DISTINCT FROM g.f)),
+  assert_true('variance swap window', bool_and(w.s IS NOT DISTINCT FROM g.s)),
+  assert_true('sabr fit window', bool_and(w.z IS NOT DISTINCT FROM g.z)),
+  assert_true('svi fit window', bool_and(w.r IS NOT DISTINCT FROM g.r)),
+  assert_true('windows have results', count(w.f) > 40 AND count(w.s) > 20 AND count(w.z) > 40 AND count(w.r) > 40)
+FROM (
+  SELECT k, fin_implied_forward(k, c, p, .5) OVER win AS f, fin_variance_swap_strike(k, c, p, 100, .5, .05) OVER win AS s,
+         fin_sabr_fit(k, v, 100, .5) OVER win AS z, fin_svi_fit(ln(k / 100), v * v * .5) OVER win AS r
+  FROM smile_rows WINDOW win AS (ORDER BY k ROWS BETWEEN 10 PRECEDING AND CURRENT ROW)
+) w JOIN (
+  SELECT a.k, fin_implied_forward(b.k, b.c, b.p, .5) AS f, fin_variance_swap_strike(b.k, b.c, b.p, 100, .5, .05) AS s,
+         fin_sabr_fit(b.k, b.v, 100, .5) AS z, fin_svi_fit(ln(b.k / 100), b.v * b.v * .5) AS r
+  FROM smile_rows a JOIN smile_rows b ON b.k BETWEEN a.k - 10 AND a.k GROUP BY a.k
+) g USING (k);
 
 -- American options. Expected values come from QuantLib 1.44 (QdFpAmericanEngine, high-precision scheme), with
 -- vega, theta and rho from central differences.

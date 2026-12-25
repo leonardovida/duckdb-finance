@@ -404,19 +404,54 @@ struct SviFitOperation : public SmileBase {
 		auto y_of = [&](const SmilePoint &point) {
 			return (point.x - m) / sigma;
 		};
-		auto evaluate = [&](double a, double d, double c) {
+		auto measure = [&](double a, double d, double c) {
 			Linear fit {a, d, c, 0.0};
 			for (auto &point : points) {
 				const double y = y_of(point);
 				const double residual = a + d * y + c * std::sqrt(y * y + 1.0) - point.y;
 				fit.error += point.weight * residual * residual;
 			}
-			// The lowest point of the slice must not have negative variance.
-			const double lowest = a + std::sqrt(std::max(c * c - d * d, 0.0));
-			if (lowest < 0.0) {
-				fit.error += lowest * lowest;
-			}
 			return fit;
+		};
+		// Best slice for a given rho whose lowest variance is 0: a = -c sqrt(1 - rho^2), linear in c.
+		auto touching = [&](double rho) {
+			// The tiny margin keeps the evaluated minimum from rounding below 0.
+			const double floor = std::sqrt(1.0 - rho * rho) * (1.0 - 1e-12);
+			double numerator = 0.0;
+			double denominator = 0.0;
+			for (auto &point : points) {
+				const double y = y_of(point);
+				const double shape = rho * y + std::sqrt(y * y + 1.0) - floor;
+				numerator += point.weight * shape * point.y;
+				denominator += point.weight * shape * shape;
+			}
+			const double c = denominator > 0.0 ? numerator / denominator : 0.0;
+			return measure(-c * floor, rho * c, c);
+		};
+		// Slices that would dip below 0 are replaced by the best one that touches 0.
+		auto evaluate = [&](double a, double d, double c) {
+			if (a + std::sqrt(std::max(c * c - d * d, 0.0)) >= 0.0) {
+				return measure(a, d, c);
+			}
+			constexpr double GOLDEN = 0.6180339887498949;
+			double low = -MAX_RHO;
+			double high = MAX_RHO;
+			auto left = touching(high - GOLDEN * (high - low));
+			auto right = touching(low + GOLDEN * (high - low));
+			for (idx_t i = 0; i < 40; i++) {
+				if (left.error <= right.error) {
+					high = low + GOLDEN * (high - low);
+					right = left;
+					left = touching(high - GOLDEN * (high - low));
+				} else {
+					low = high - GOLDEN * (high - low);
+					left = right;
+					right = touching(low + GOLDEN * (high - low));
+				}
+			}
+			auto fit = left.error <= right.error ? left : right;
+			auto projected = touching(c > 0.0 ? std::min(std::max(d / c, -MAX_RHO), MAX_RHO) : 0.0);
+			return projected.error < fit.error ? projected : fit;
 		};
 		double my = 0.0, mz = 0.0, mw = 0.0;
 		for (auto &point : points) {
