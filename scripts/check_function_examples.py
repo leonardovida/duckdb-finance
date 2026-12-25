@@ -3,7 +3,7 @@
 
 Without arguments this is a static check: every registered fin_* function has
 exactly one self-contained example. With --duckdb and --extension it also runs
-every example in a fresh in-memory database and checks that duckdb_functions()
+every example against an empty in-memory database and checks that duckdb_functions()
 reports the generated description, example, and parameter names.
 """
 import argparse
@@ -25,6 +25,8 @@ FORBIDDEN = re.compile(
     r"|https?://|'gold_|\bgold_",
     re.IGNORECASE,
 )
+
+BATCH_MARKER = "duckdb-finance: next example"
 
 
 def static_errors(examples: list[FunctionExample]) -> list[str]:
@@ -64,6 +66,31 @@ def run_sql(duckdb: str, extension: str, sql: str) -> str | None:
     if len(output.splitlines()) < 2:
         return "returned no rows"
     return None
+
+
+def run_batch(duckdb: str, extension: str, queries: list[str]) -> list[str | None]:
+    """Run self-contained queries in one session, which saves starting DuckDB for each of them."""
+    if len(queries) == 1:
+        return [run_sql(duckdb, extension, queries[0])]
+    script = f".bail on\nLOAD {sql_literal(extension)};\n.mode csv\n.headers on\n"
+    script += "".join(f".print {BATCH_MARKER}\n{query}\n" for query in queries)
+    problem = "timed out"
+    try:
+        process = subprocess.run(
+            [*duckdb_cli(duckdb), ":memory:"], input=script, capture_output=True, text=True, timeout=600
+        )
+        outputs = process.stdout.split(BATCH_MARKER + "\n")[1:]
+        if process.returncode == 0 and not process.stderr.strip() and len(outputs) == len(queries):
+            if all(len(output.strip().splitlines()) >= 2 for output in outputs):
+                return [None] * len(queries)
+        problem = process.stderr.strip()[:2000] or f"exit code {process.returncode}, or a query returned no rows"
+    except subprocess.TimeoutExpired:
+        pass
+    # Find the query to blame. The batch stays a failure even if every query passes on its own.
+    results = [run_sql(duckdb, extension, query) for query in queries]
+    if not any(results):
+        results[0] = f"passes alone, but its batch of {len(queries)} queries failed: {problem}"
+    return results
 
 
 def readme_queries(text: str) -> list[str]:
@@ -145,7 +172,9 @@ def main() -> int:
 
     selected = [example for example in examples if not args.only or example.name in args.only]
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        results = list(pool.map(lambda example: run_sql(args.duckdb, args.extension, example.sql), selected))
+        size = max(1, -(-len(selected) // max(1, args.jobs)))
+        batches = [[example.sql for example in selected[i : i + size]] for i in range(0, len(selected), size)]
+        results = [r for batch in pool.map(lambda b: run_batch(args.duckdb, args.extension, b), batches) for r in batch]
     failures = [(example, error) for example, error in zip(selected, results) if error]
     if not args.only:
         failures += [(None, error) for error in catalog_errors(args.duckdb, args.extension, examples)]

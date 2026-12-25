@@ -488,11 +488,32 @@ FROM (VALUES (1, 10.0), (2, 11.0), (3, 9.5), (4, 12.0)) t(ts, x);
 SELECT fin_ztest_mean(x, 0.0, 1.0) AS ztest
 FROM (VALUES (0.5), (1.2), (0.8), (1.5), (0.9)) t(x);
 
+-- fin_accretion_dilution(acquirer_net_income, acquirer_shares, target_net_income, new_shares, after_tax_adjustment := 0)
+SELECT unnest(fin_accretion_dilution(500.0, 200.0, 80.0, 40.0, after_tax_adjustment := 15.0));
+
 -- fin_accrued_interest(settlement_date, last_coupon_date, next_coupon_date, coupon_rate, face := 100, day_count := 'ACT/365F')
 SELECT fin_accrued_interest(DATE '2026-04-01', DATE '2026-01-01', DATE '2026-07-01', 0.04, 100.0, 'ACT/365F') AS accrued;
 
+-- fin_altman_z(working_capital, retained_earnings, ebit, equity_value, sales, total_assets, total_liabilities, model := 'public')
+SELECT fin_altman_z(120.0, 300.0, 150.0, 900.0, 1100.0, 1000.0, 550.0) AS z_score;
+
 -- fin_annuity_payment(rate, periods, present_value, future_value := 0, timing := 'end')
 SELECT fin_annuity_payment(0.05 / 12, 360.0, 300000.0, 0.0, 'end') AS monthly_payment;
+
+-- fin_annuity_periods(rate, payment, present_value, future_value := 0, timing := 'end')
+SELECT fin_annuity_periods(0.06 / 12, -2000.0, 300000.0) AS months_to_repay;
+
+-- fin_annuity_present_value(rate, periods, payment, future_value := 0, timing := 'end')
+SELECT fin_annuity_present_value(0.06 / 12, 360.0, -2000.0) AS affordable_loan;
+
+-- fin_annuity_rate(periods, payment, present_value, future_value := 0, timing := 'end')
+SELECT 12 * fin_annuity_rate(360.0, -1800.0, 300000.0) AS annual_rate;
+
+-- fin_bond_analytics(coupon_rate, ytm, settlement_date, maturity_date, frequency := 2, face := 100, day_count := 'ACT/ACT ICMA')
+SELECT unnest(fin_bond_analytics(0.045, 0.0425, DATE '2026-03-10', DATE '2036-02-15'));
+
+-- fin_bond_cashflows(coupon_rate, settlement_date, maturity_date, frequency := 2, face := 100)
+SELECT unnest(fin_bond_cashflows(0.045, DATE '2026-03-10', DATE '2028-02-15', face := 1000000), recursive := true);
 
 -- fin_bond_convexity(coupon_rate, ytm, maturity, frequency := 2, face := 100)
 SELECT fin_bond_convexity(0.05, 0.04, 5.0, 2, 100.0) AS convexity;
@@ -503,8 +524,17 @@ SELECT fin_bond_duration(0.05, 0.04, 5.0, 2, 100.0, 'modified') AS modified_dura
 -- fin_bond_price(coupon_rate, ytm, maturity, frequency := 2, face := 100)
 SELECT fin_bond_price(0.05, 0.04, 5.0, 2, 100.0) AS price;
 
+-- fin_bond_price_curve(coupon_rate, maturity, maturities, zero_rates, spread := 0, frequency := 2, face := 100)
+SELECT fin_bond_price_curve(0.05, 5.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.036, 0.038, 0.04], spread := 0.0125) AS dirty_price;
+
+-- fin_bond_price_dates(coupon_rate, ytm, settlement_date, maturity_date, frequency := 2, face := 100, day_count := 'ACT/ACT ICMA')
+SELECT fin_bond_price_dates(0.0575, 0.065, DATE '2008-02-15', DATE '2017-11-15', day_count := '30U/360') AS clean_price;
+
 -- fin_bond_ytm(price, coupon_rate, maturity, frequency := 2, face := 100)
 SELECT fin_bond_ytm(104.49, 0.05, 5.0, 2, 100.0) AS ytm;
+
+-- fin_bond_ytm_dates(clean_price, coupon_rate, settlement_date, maturity_date, frequency := 2, face := 100, day_count := 'ACT/ACT ICMA')
+SELECT fin_bond_ytm_dates(95.04287, 0.0575, DATE '2008-02-15', DATE '2016-11-15', day_count := '30U/360') AS ytm;
 
 -- fin_cashflow_spec
 SELECT fin_cashflow_spec(1000.0, DATE '2026-06-30', 'usd') AS cashflow;
@@ -514,6 +544,15 @@ SELECT fin_curve_spec([0.5, 1.0, 2.0], [0.04, 0.045, 0.05], 'zero_rate', 'linear
 
 -- fin_curve_zero_rate(maturities, zero_rates, t)
 SELECT fin_curve_zero_rate([0.5, 1.0, 2.0], [0.04, 0.045, 0.05], 1.5) AS zero_rate;
+
+-- fin_dcf(cashflows, discount_rate, terminal_growth := NULL, terminal_value := NULL, net_debt := 0, mid_year := false)
+SELECT unnest(fin_dcf([100.0, 110.0, 120.0, 128.0, 135.0], 0.09, terminal_growth := 0.025, net_debt := 400.0));
+
+-- fin_default_probability(spread, t, recovery := 0.4)
+SELECT fin_default_probability(0.0150, 5.0) AS five_year_default_probability;
+
+-- fin_diluted_shares(basic_shares, share_price, units, strikes)
+SELECT fin_diluted_shares(100.0, 40.0, [5.0, 3.0, 2.0], [20.0, 45.0, 0.0]) AS diluted_shares;
 
 -- fin_forward_rate(df1, df2, t1, t2, compounding := 'continuous')
 SELECT fin_forward_rate(0.9608, 0.8869, 1.0, 2.0, 'continuous') AS forward_rate;
@@ -530,8 +569,24 @@ SELECT fin_interpolate_curve([0.5, 1.0, 2.0], [0.04, 0.045, 0.05], 1.5) AS value
 -- fin_irr(cashflows, guess := 0.1)
 SELECT fin_irr([-100.0, 60.0, 60.0]) AS irr;
 
+-- fin_key_rate_durations(coupon_rate, maturity, maturities, zero_rates, spread := 0, frequency := 2, face := 100)
+SELECT fin_key_rate_durations(0.05, 7.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.036, 0.038, 0.04]) AS key_rate_durations;
+
+-- fin_loan_balance(principal, rate, periods, period, balloon := 0)
+SELECT fin_loan_balance(300000.0, 0.06 / 12, 360, 60) AS balance_after_five_years;
+
+-- fin_loan_schedule(principal, rate, periods, balloon := 0)
+SELECT unnest(fin_loan_schedule(10000.0, 0.06 / 12, 4), recursive := true);
+
+-- fin_merton_credit(equity_value, equity_vol, debt, rate, t := 1)
+SELECT unnest(fin_merton_credit(3.0, 0.8, 10.0, 0.05));
+
 -- fin_mirr(cashflows, finance_rate, reinvest_rate)
 SELECT fin_mirr([-100.0, 60.0, 60.0], 0.1, 0.05) AS mirr;
+
+-- fin_nelson_siegel(t, beta0, beta1, beta2, tau1, beta3 := 0, tau2 := 1)
+SELECT t, fin_nelson_siegel(t, 0.04, -0.01, -0.005, 1.8, beta3 := 0.01, tau2 := 9.0) AS zero_rate
+FROM (VALUES (0.5), (2.0), (10.0)) maturities(t);
 
 -- fin_npv(rate, cashflows)
 -- fin_npv(cashflows, times, rate, compounding := 'annual')
@@ -543,17 +598,29 @@ SELECT fin_present_value(110.25, 0.05, 2.0, 'annual') AS present_value;
 -- fin_rate_from_discount(discount_factor, t, compounding := 'continuous', frequency := 1)
 SELECT fin_rate_from_discount(0.9512, 1.0, 'continuous') AS zero_rate;
 
+-- fin_relever_beta(asset_beta, debt_to_equity, tax_rate := 0)
+SELECT fin_relever_beta(0.9, 0.6, 0.25) AS equity_beta;
+
 -- fin_swap_rate(times, discount_factors)
 SELECT fin_swap_rate([1.0, 2.0, 3.0], [0.96, 0.92, 0.88]) AS par_rate;
 
+-- fin_unlever_beta(equity_beta, debt_to_equity, tax_rate := 0)
+SELECT fin_unlever_beta(1.3, 0.5, 0.25) AS asset_beta;
+
 -- fin_validate_curve_spec
 SELECT fin_validate_curve_spec(fin_curve_spec([1.0, 0.5], [0.04, 0.05])) AS check;
+
+-- fin_wacc(equity_value, debt_value, cost_of_equity, cost_of_debt, tax_rate := 0)
+SELECT fin_wacc(700.0, 300.0, 0.10, 0.06, 0.25) AS wacc;
 
 -- fin_xirr(cashflows, dates, guess := 0.1)
 SELECT fin_xirr([-100.0, 50.0, 60.0], [DATE '2026-01-01', DATE '2026-07-01', DATE '2027-01-01']) AS xirr;
 
 -- fin_yearfrac(start_date, end_date, day_count := 'ACT/365F')
 SELECT fin_yearfrac(DATE '2026-01-15', DATE '2026-07-15', '30/360') AS year_fraction;
+
+-- fin_z_spread(price, coupon_rate, maturity, maturities, zero_rates, frequency := 2, face := 100)
+SELECT fin_bps(fin_z_spread(99.5, 0.05, 5.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.036, 0.038, 0.04])) AS z_spread_bps;
 
 -- fin_asian_geometric_price(spec)
 -- fin_asian_geometric_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
