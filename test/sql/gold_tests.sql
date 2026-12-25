@@ -526,6 +526,117 @@ SELECT
   assert_true('american dividend early exercise retained', fin_binomial_price('call', 150, 100, 1, .02, .2, .2, 200, 'american') > fin_binomial_price('call', 150, 100, 1, .02, .2, .2)),
   assert_true('american put early exercise retained', fin_binomial_price('put', 80, 100, 1, .1, .2, 0, 200, 'american') > fin_binomial_price('put', 80, 100, 1, .1, .2));
 
+-- American options. Expected values come from QuantLib 1.44 (QdFpAmericanEngine, high-precision scheme), with
+-- vega, theta and rho from central differences.
+CREATE OR REPLACE TEMP TABLE american_cases AS SELECT * FROM (VALUES
+  ('put', 100.0, 100.0, 1.0, .05, .20, .00, 6.0903706, -.4110591, .0229887, 37.4878, -2.23792, -30.2173),
+  ('call', 100.0, 100.0, 1.0, .03, .25, .07, 8.1647031, .4927570, .0173178, 37.4836, -3.19584, 28.7850),
+  ('put', 36.0, 40.0, 1.0, .06, .20, .00, 4.4866744, -.6968061, .0867251, 10.9355, -.47361, -10.3327),
+  ('call', 110.0, 100.0, 2.0, .02, .30, .04, 20.4171988, .6264172, .0086494, 53.8948, -2.92315, 66.0788),
+  ('put', 90.0, 100.0, .2, .10, .35, .02, 11.3811668, -.7274666, .0286931, 12.8706, -7.85953, -8.2520),
+  ('put', 100.0, 95.0, 3.0, .04, .20, .06, 11.9704487, -.3729770, .0098317, 58.3461, -2.23348, -135.1972)
+) v(kind, s, k, t, r, vol, q, price, delta, gamma, vega, theta, rho);
+SELECT
+  assert_true('american price oracle', bool_and(abs(a.price - c.price) < 2e-5)),
+  assert_true('american delta oracle', bool_and(abs(a.delta - c.delta) < 2e-5)),
+  assert_true('american gamma oracle', bool_and(abs(a.gamma - c.gamma) < 2e-5)),
+  assert_true('american vega oracle', bool_and(abs(a.vega - c.vega) < 1e-2)),
+  assert_true('american theta oracle', bool_and(abs(a.theta - c.theta) < 5e-3)),
+  assert_true('american rho oracle', bool_and(abs(a.rho - c.rho) < 2e-2)),
+  assert_true('american all matches price and greeks', bool_and(
+    a.price = fin_american_price(kind, s, k, t, r, vol, q) AND a.delta = g.delta AND a.gamma = g.gamma
+    AND a.vega = g.vega AND a.theta = g.theta AND a.rho = g.rho
+    AND a.early_exercise_premium = a.price - a.european_price AND NOT a.exercise_now)),
+  assert_true('american implied vol round trip', bool_and(
+    abs(fin_american_implied_vol(kind, a.price, s, k, t, r, q) - vol) < 1e-6))
+FROM (SELECT *, fin_american_all(kind, s, k, t, r, vol, q) AS a, fin_american_greeks(kind, s, k, t, r, vol, q) AS g
+      FROM american_cases) c;
+SELECT
+  assert_near('american call without dividends is european', fin_american_price('call', 100, 90, 1, .05, .2),
+    fin_bsm_price('call', 100, 90, 1, .05, .2), 1e-12),
+  assert_near('american put at zero rate is european', fin_american_price('put', 100, 110, 1, 0, .2),
+    fin_bsm_price('put', 100, 110, 1, 0, .2), 1e-12),
+  assert_eq('american immediate exercise', fin_american_price('put', 60, 100, 1, .05, .2), 40.0),
+  assert_eq('american immediate exercise details', fin_american_all('put', 60, 100, 1, .05, .2).exercise_now, true),
+  assert_eq('american immediate exercise greeks', fin_american_greeks('call', 200, 100, 1, .01, .2, .1),
+    {'delta': 1.0::DOUBLE, 'gamma': 0.0::DOUBLE, 'vega': 0.0::DOUBLE, 'theta': 0.0::DOUBLE, 'rho': 0.0::DOUBLE}),
+  assert_near('american put-call symmetry', fin_american_price('call', 100, 90, 1.5, .02, .3, .06),
+    fin_american_price('put', 90, 100, 1.5, .06, .3, .02), 1e-9),
+  assert_near('american spec', fin_american_price(fin_option_spec('put', 100, 100, 1, .05, .2, exercise := 'american')),
+    fin_american_price('put', 100, 100, 1, .05, .2), 0),
+  assert_near('american spec implied vol',
+    fin_american_implied_vol(fin_option_spec('put', 100, 100, 1, .05, .2, exercise := 'american'), 6.0903706), .2, 1e-6),
+  assert_eq('american at expiry', fin_american_price('put', 90, 100, 0, .05, .2), 10.0),
+  assert_eq('american zero vol exercises now', fin_american_price('put', 90, 100, 1, .05, 0), 10.0),
+  -- The deterministic call is worth most where the dividend starts to exceed the interest on the strike.
+  assert_near('american zero vol interior exercise', fin_american_price('call', 100, 100, 30, .10, 0, .05),
+    100 * exp(-.05 * ln(.5) / -.05) - 100 * exp(-.10 * ln(.5) / -.05), 1e-9),
+  assert_near('american two boundaries uses trees', fin_american_price('put', 100, 100, 1, -.01, .2, -.05),
+    fin_binomial_price('put', 100, 100, 1, -.01, .2, -.05, 4000, 'american'), 5e-3),
+  assert_true('american low vol long maturity', fin_american_price('put', 100, 109.73, 20, .01, .02) BETWEEN 9.73 AND 9.74),
+  assert_eq('american null input', fin_american_price('put', 100, NULL, 1, .05, .2), NULL),
+  assert_eq('american null greeks', fin_american_greeks('put', 100, NULL, 1, .05, .2), NULL),
+  assert_eq('american invalid spot', fin_american_price('put', -1, 100, 1, .05, .2), NULL),
+  assert_eq('american infinite rate', fin_american_price('put', 100, 100, 1, 'Infinity'::DOUBLE, .2), NULL),
+  assert_eq('american iv below intrinsic', fin_american_implied_vol('put', 9.0, 90, 100, 1, .05), NULL),
+  assert_eq('american iv at intrinsic', fin_american_implied_vol('put', 10.0, 90, 100, 1, .05), 0.0),
+  assert_eq('american iv above cap', fin_american_implied_vol('put', 100.0, 90, 100, 1, .05), NULL),
+  assert_eq('american iv expired', fin_american_implied_vol('put', 11.0, 90, 100, 0, .05), NULL);
+-- Just above the exercise boundary (81.03 here) gamma stays finite and theta tends to 0; theta matches a maturity bump.
+SELECT
+  assert_near('american gamma near boundary', g.gamma, .038034, 1e-5),
+  assert_near('american theta near boundary', g.theta, -.037883, 1e-5),
+  assert_near('american theta maturity bump', g.theta,
+    (fin_american_price('put', 81.1, 100, .999, .05, .2) - fin_american_price('put', 81.1, 100, 1.001, .05, .2)) / .002, 1e-4)
+FROM (SELECT fin_american_greeks('put', 81.1, 100, 1, .05, .2) AS g);
+SELECT assert_true('american theta sign and gamma sign', bool_and(g.theta <= 0 AND g.gamma >= 0))
+FROM (SELECT fin_american_greeks(k, 60 + i / 10.0, 100, 1, .05, .2, .04) AS g FROM range(1000) t(i), (VALUES ('put'), ('call')) a(k));
+-- Low volatility with an exercise date inside the life: never below the best date known today, and it round-trips.
+SELECT
+  assert_near('american low vol interior exercise', fin_american_price('put', 60, 100, 10, .1, .01, .2), 41.674264, 1e-5),
+  assert_near('american low vol iv round trip',
+    fin_american_implied_vol('put', fin_american_price('put', 60, 100, 10, .1, .01, .2), 60, 100, 10, .1, .2), .01, 1e-5);
+SELECT assert_true('american price above deterministic exercise', bool_and(p >= z - 1e-12))
+FROM (SELECT fin_american_price(k, s, 100, t, .1, v, .2) AS p, fin_american_price(k, s, 100, t, .1, 0, .2) AS z
+      FROM (VALUES ('put'), ('call')) a(k), unnest([40, 60, 90, 100, 150]) b(s), unnest([.5, 5, 20]) c(t), unnest([.001, .01, .05]) d(v));
+-- Two-boundary Greeks against a Crank-Nicolson solution (1,600 time steps, 2,400 log-spot steps) and a maturity bump.
+SELECT
+  assert_near('american two boundaries gamma', g.gamma, .003641, 2e-5),
+  assert_near('american two boundaries theta', g.theta,
+    (fin_american_price('put', 100, 100, .99, -.01, 1, -.05) - fin_american_price('put', 100, 100, 1.01, -.01, 1, -.05)) / .02, .05)
+FROM (SELECT fin_american_greeks('put', 100, 100, 1, -.01, 1, -.05) AS g);
+-- The price never falls as volatility rises, so an implied volatility comes back.
+SELECT assert_true('american two boundaries monotone in vol', bool_and(p >= previous - 1e-9))
+FROM (SELECT p, lag(p, 1, 0) OVER (ORDER BY v) AS previous
+      FROM (SELECT v, fin_american_price('put', 30, 100, 10, -.1, v, -.2) AS p FROM (SELECT .015 + i / 1000.0 AS v FROM range(11) t(i))));
+SELECT assert_near('american two boundaries iv round trip',
+  fin_american_implied_vol('put', fin_american_price('put', 30, 100, 10, -.1, .02, -.2), 30, 100, 10, -.1, -.2), .02, 1e-5);
+-- A worthless option is not an exercise signal.
+SELECT
+  assert_eq('american worthless put price', a.price, 0.0), assert_eq('american worthless put exercise', a.exercise_now, false),
+  assert_eq('american worthless put delta', a.delta, 0.0)
+FROM (SELECT fin_american_all('put', 150, 100, 1, -.01, .01, -.05) AS a);
+SELECT assert_true('american exercise needs a payoff', bool_and(NOT a.exercise_now OR a.price > 0))
+FROM (SELECT fin_american_all(k, s, 100, 1, r, v, q) AS a
+      FROM (VALUES ('put'), ('call')) a(k), unnest([1, 50, 100, 150, 10000]) b(s), unnest([-.05, -.01, 0, .05]) c(r),
+           unnest([.01, .2]) d(v), unnest([-.05, -.01, 0, .05]) e(q));
+-- Two exercise boundaries at a volatility too low for a CRR tree.
+SELECT
+  assert_near('american two boundaries low vol', fin_american_price('put', 90, 100, 1, -.01, .001, -.05), 10, 1e-9),
+  assert_true('american two boundaries all vols', bool_and(p >= 10 AND p < 101.1))
+FROM (SELECT fin_american_price('put', 90, 100, 1, -.01, v, -.05) AS p FROM unnest([1e-4, .001, .01, .1, 1]) t(v));
+-- Shared boundaries do not leak between rows with different parameters.
+SELECT assert_true('american mixed chunk', bool_and(price = single))
+FROM (
+  SELECT fin_american_price(IF(i % 2 = 0, 'put', 'call'), 100, 80 + i % 41, .1 + (i % 7) * .3, .03, .15 + (i % 5) * .1, .02) AS price,
+         (SELECT fin_american_price(IF(j % 2 = 0, 'put', 'call'), 100, 80 + j % 41, .1 + (j % 7) * .3, .03, .15 + (j % 5) * .1, .02)
+          FROM (SELECT i AS j)) AS single
+  FROM range(500) t(i));
+SELECT assert_true('american price dominates', bool_and(p >= e AND p >= greatest(k - 100, 0) - 1e-12 AND p <= k AND isfinite(p)))
+FROM (SELECT k, fin_american_price('put', 100, k, t, r, v, q) AS p, fin_bsm_price('put', 100, k, t, r, v, q) AS e
+      FROM range(50, 201, 25) a(k), unnest([.003, .5, 5, 30]) b(t), unnest([0, .001, .05, .2]) c(r),
+           unnest([.01, .1, .5, 3]) d(v), unnest([0, .02, .3]) f(q));
+
 WITH cases AS (
   SELECT .01 + (i % 31)::DOUBLE / 100 AS rate,
     CASE i % 3 WHEN 0 THEN 1e-20 WHEN 1 THEN 1.0 ELSE 1e200 END AS scale,
