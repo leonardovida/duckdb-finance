@@ -561,6 +561,8 @@ SELECT
   assert_near('heston call', fin_heston_price('call', 100, 100, 1, .03, .04, 1.5, .06, .7, -.6, .01), 8.643575366907605, 1e-9),
   assert_near('heston put', fin_heston_price('put', 100, 80, .2, .03, .04, 1.5, .06, .7, -.6, .01), .16959571944160706, 1e-9),
   assert_near('heston without vol of variance', fin_heston_price('call', 100, 110, 1, .03, .04, 1.5, .04, 0, 0), fin_bsm_price('call', 100, 110, 1, .03, .2), 1e-12),
+  assert_near('heston tiny vol of variance', fin_heston_price('call', 100, 100, 1, .03, .04, 10, .04, 1e-6, 0), fin_bsm_price('call', 100, 100, 1, .03, .2), 1e-9),
+  assert_near('heston small vol of variance', fin_heston_price('call', 100, 100, 1, .03, .04, 10, .04, 1e-4, 0), fin_bsm_price('call', 100, 100, 1, .03, .2), 1e-6),
   assert_near('heston parity', fin_put_call_parity(fin_heston_price('call', 100, 130, .1, .03, .04, 1, .04, 1, -.9), fin_heston_price('put', 100, 130, .1, .03, .04, 1, .04, 1, -.9), 100, 130, .1, .03), 0, 1e-10),
   assert_eq('heston invalid correlation', fin_heston_price('call', 100, 100, 1, .03, .04, 1.5, .06, .7, -1.6), NULL),
   assert_eq('heston at expiry', fin_heston_price('call', 110, 100, 0, .03, .04, 1.5, .06, .7, -.6), 10.0);

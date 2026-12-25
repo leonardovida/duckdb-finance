@@ -293,12 +293,18 @@ static double HestonPrice(const OptionRow &o, const HestonParameters &h) {
 	auto log_characteristic = [&](complex z) {
 		const complex iz(-z.imag(), z.real());
 		const complex beta = h.mean_reversion - h.correlation * sigma * iz;
-		const complex d = std::sqrt(beta * beta + sigma2 * (iz + z * z));
-		const complex g = (beta - d) / (beta + d);
+		const complex quadratic = iz + z * z;
+		const complex d = std::sqrt(beta * beta + sigma2 * quadratic);
+		// (beta - d) / sigma^2 without subtracting nearly equal values when sigma is small.
+		const complex root = -quadratic / (beta + d);
+		const complex g = sigma2 * root / (beta + d);
 		const complex e = std::exp(-d * o.ttm);
-		const complex b = (beta - d) / sigma2 * (1.0 - e) / (1.0 - g * e);
-		const complex a = h.mean_reversion * h.long_variance / sigma2 *
-		                  ((beta - d) * o.ttm - 2.0 * std::log((1.0 - g * e) / (1.0 - g)));
+		const complex b = root * (1.0 - e) / (1.0 - g * e);
+		// ln((1 - g e) / (1 - g)) as ln(1 + growth).
+		const complex growth = sigma2 * root * (1.0 - e) / (2.0 * d);
+		const complex log_growth(0.5 * std::log1p(2.0 * growth.real() + std::norm(growth)),
+		                         std::atan2(growth.imag(), 1.0 + growth.real()));
+		const complex a = h.mean_reversion * h.long_variance * (root * o.ttm - 2.0 * log_growth / sigma2);
 		return a + b * h.initial_variance;
 	};
 	const double log_moneyness = std::log(o.spot / o.strike) + (o.rate - o.dividend_yield) * o.ttm;
