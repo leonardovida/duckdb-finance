@@ -605,6 +605,12 @@ SELECT
   assert_near('american two boundaries theta', g.theta,
     (fin_american_price('put', 100, 100, .99, -.01, 1, -.05) - fin_american_price('put', 100, 100, 1.01, -.01, 1, -.05)) / .02, .05)
 FROM (SELECT fin_american_greeks('put', 100, 100, 1, -.01, 1, -.05) AS g);
+-- The price never falls as volatility rises, so an implied volatility comes back.
+SELECT assert_true('american two boundaries monotone in vol', bool_and(p >= previous - 1e-9))
+FROM (SELECT p, lag(p, 1, 0) OVER (ORDER BY v) AS previous
+      FROM (SELECT v, fin_american_price('put', 30, 100, 10, -.1, v, -.2) AS p FROM (SELECT .015 + i / 1000.0 AS v FROM range(11) t(i))));
+SELECT assert_near('american two boundaries iv round trip',
+  fin_american_implied_vol('put', fin_american_price('put', 30, 100, 10, -.1, .02, -.2), 30, 100, 10, -.1, -.2), .02, 1e-5);
 -- A worthless option is not an exercise signal.
 SELECT
   assert_eq('american worthless put price', a.price, 0.0), assert_eq('american worthless put exercise', a.exercise_now, false),

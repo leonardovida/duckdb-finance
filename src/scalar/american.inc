@@ -494,9 +494,8 @@ private:
 	//! Early-exercise premium with two exercise boundaries: American minus European tree, averaged over two step
 	//! counts. The trees share their lattice error, so the difference is much smoother in spot than either price.
 	double TreePremium(const OptionRow &o, bool &exercise_now) {
-		// CRR has no valid probability once the drift of a step outgrows its volatility; the JR tree always has one.
-		const bool steep = std::fabs(o.rate - o.dividend_yield) * std::sqrt(o.ttm / double(TREE_STEPS)) > 0.5 * o.vol;
-		const auto tree = steep ? BinomialTree::JR : BinomialTree::CRR;
+		// JR has a valid probability at every volatility; CRR loses its own once the drift of a step outgrows it.
+		constexpr auto tree = BinomialTree::JR;
 		double american = 0.0;
 		double european = 0.0;
 		for (int64_t steps : {TREE_STEPS, TREE_STEPS + 1}) {
