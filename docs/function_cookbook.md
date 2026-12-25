@@ -100,8 +100,111 @@ SELECT
   fin_bond_convexity(0.05, 0.04, 5.0, 2, 100.0) AS convexity;
 ```
 
+For a bond with real dates, solve the yield from the quoted clean price and read
+every risk measure from one call. Values are per 100 of face:
+
+```sql
+WITH holdings(bond, face, coupon, maturity, clean_price) AS (
+  VALUES ('T 4.5 2036', 5000000, 0.045, DATE '2036-02-15', 101.9),
+         ('T 3.75 2029', 8000000, 0.0375, DATE '2029-06-30', 99.4)
+), priced AS (
+  SELECT *, fin_bond_ytm_dates(clean_price, coupon, DATE '2026-03-10', maturity) AS ytm,
+         fin_bond_analytics(coupon, ytm, DATE '2026-03-10', maturity) AS a
+  FROM holdings
+)
+SELECT bond, round(ytm, 5) AS ytm,
+       round(face / 100 * (a).dirty_price, 2) AS market_value,
+       round(face / 100 * (a).dv01, 2) AS dv01
+FROM priced;
+```
+
+`fin_bond_cashflows` turns the same columns into a cash ladder:
+
+```sql
+WITH holdings(face, coupon, maturity) AS (
+  VALUES (5000000, 0.045, DATE '2036-02-15'), (8000000, 0.0375, DATE '2029-06-30')
+), flows AS (
+  SELECT unnest(fin_bond_cashflows(coupon, DATE '2026-03-10', maturity, face := face)) AS flow
+  FROM holdings
+)
+SELECT year((flow).date) AS year, sum((flow).coupon) AS coupons, sum((flow).principal) AS principal
+FROM flows
+GROUP BY year
+ORDER BY year;
+```
+
+Measure credit bonds against a zero curve with a Z-spread, and see which part of
+the curve they are exposed to:
+
+```sql
+WITH curve AS (
+  SELECT [1.0, 2.0, 5.0, 10.0] AS tenors, [0.035, 0.036, 0.038, 0.04] AS zeros
+), spreads AS (
+  SELECT tenors, zeros, fin_z_spread(97.25, 0.055, 7.0, tenors, zeros) AS z_spread
+  FROM curve
+)
+SELECT round(fin_bps(z_spread), 1) AS z_spread_bps,
+       fin_key_rate_durations(0.055, 7.0, tenors, zeros, z_spread) AS key_rate_durations
+FROM spreads;
+```
+
 Inputs are caller-owned. The extension does not fetch curves or infer day-count
 rules unless the function explicitly accepts that convention.
+
+## Loans, Valuation, And Credit
+
+Expand a loan book into its payments and add them up by month. `rate` is the
+rate per payment period:
+
+```sql
+WITH loans(loan, principal, annual_rate, months) AS (
+  VALUES ('A', 250000.0, 0.060, 36), ('B', 90000.0, 0.075, 24)
+), payments AS (
+  SELECT loan, unnest(fin_loan_schedule(principal, annual_rate / 12, months)) AS p
+  FROM loans
+)
+SELECT (p).period AS month, round(sum((p).interest), 2) AS interest,
+       round(sum((p).principal), 2) AS principal, round(sum((p).balance), 2) AS balance
+FROM payments
+GROUP BY month
+ORDER BY month
+LIMIT 12;
+```
+
+Value a company from its peers' leverage to a price per share. Each step feeds
+the next one:
+
+```sql
+WITH peers(equity_beta, debt_to_equity) AS (
+  VALUES (1.25, 0.40), (1.10, 0.25), (1.45, 0.70)
+), capital AS (
+  SELECT 0.04 + 0.05 * fin_relever_beta(median(fin_unlever_beta(equity_beta, debt_to_equity, 0.25)), 0.35, 0.25)
+           AS cost_of_equity
+  FROM peers
+), valued AS (
+  SELECT fin_wacc(1 / 1.35, 0.35 / 1.35, cost_of_equity, 0.06, 0.25) AS wacc,
+         fin_dcf([100, 110, 120, 128, 135], wacc, terminal_growth := 0.025, net_debt := 400, mid_year := true) AS dcf
+  FROM capital
+)
+SELECT round(wacc, 4) AS wacc, round((dcf).enterprise_value, 1) AS enterprise_value,
+       round((dcf).pv_terminal_value / (dcf).enterprise_value, 3) AS terminal_share,
+       round((dcf).equity_value / fin_diluted_shares(100, 15, [5, 3], [8, 20]), 2) AS value_per_share
+FROM valued;
+```
+
+Compare the default risk that equity prices imply with the one in the credit
+spread:
+
+```sql
+WITH firms(firm, equity_value, equity_vol, debt, spread) AS (
+  VALUES ('Alpha', 40.0, 0.30, 60.0, 0.0120), ('Beta', 12.0, 0.65, 80.0, 0.0480)
+)
+SELECT firm,
+       round((fin_merton_credit(equity_value, equity_vol, debt, 0.04, 5)).distance_to_default, 2) AS distance_to_default,
+       round((fin_merton_credit(equity_value, equity_vol, debt, 0.04, 5)).default_probability, 4) AS merton_probability,
+       round(fin_default_probability(spread, 5), 4) AS spread_probability
+FROM firms;
+```
 
 ## Portfolio Construction
 
@@ -251,5 +354,6 @@ FROM fin_normalize_option_chain(
 | Option PV and basic Greeks | `fin_option_spec` with `fin_bsm_price`, `fin_bsm_delta`, `fin_bsm_gamma`, `fin_bsm_vega` | Prefer specs when a workflow reuses the same option inputs across multiple functions. |
 | American options | `fin_american_price`, `fin_american_all`, `fin_american_implied_vol` | Use for listed US equity and ETF options. |
 | Implied volatility | `fin_bsm_implied_vol`, `fin_black76_implied_vol`, `fin_bachelier_implied_vol` | Match the pricing model. |
-| Bond analytics | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity` | Caller owns coupon, yield, maturity, frequency, face. |
+| Bonds you hold or trade | `fin_bond_analytics`, `fin_bond_ytm_dates`, `fin_bond_cashflows` | Take settlement and maturity dates and handle accrued interest. |
+| Bond what-ifs without dates | `fin_bond_price`, `fin_bond_ytm`, `fin_bond_duration`, `fin_bond_convexity` | Maturity in years, rounded to whole coupon periods. |
 | Portfolio frontier rows | `fin_efficient_frontier` | Table function, useful for examples and local diagnostics. |
