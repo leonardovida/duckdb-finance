@@ -199,17 +199,24 @@ static double DoubleKnockOutPrice(const OptionRow &o, double lower, double upper
 	if (!(low < high)) {
 		return 0.0;
 	}
-	if (o.ttm == 0.0 || o.vol == 0.0) {
+	const double st = o.vol * std::sqrt(o.ttm);
+	if (st < 1e-12) {
 		// The deterministic path is monotone, so it stays inside when both ends do.
 		const double terminal = o.spot * std::exp((o.rate - o.dividend_yield) * o.ttm);
 		return terminal <= lower || terminal >= upper ? 0.0 : std::exp(-o.rate * o.ttm) * OptionPayoff(o.call, terminal, o.strike);
 	}
-	const double st = o.vol * std::sqrt(o.ttm);
 	const double drift = (o.rate - o.dividend_yield - 0.5 * o.vol * o.vol) * o.ttm;
 	const double y_low = std::log(low / o.spot);
 	const double y_high = std::log(high / o.spot);
 	const double log_upper = std::log(upper / o.spot);
 	const double width = std::log(upper / lower);
+	// Leading eigenvalue bound on the log survival probability. Below it the option is worth nothing; above it few images
+	// are needed.
+	const double pull = std::fabs(drift) / st;
+	const double decay = FIN_PI * st / width;
+	if (pull * (width / st - 0.5 * pull) - 0.5 * decay * decay < -45.0) {
+		return 0.0;
+	}
 	// Integral of exp(k y) over the payoff range against the density started from an image at `center`.
 	auto integral = [&](double center, double k) {
 		const double exponent = (drift / (st * st) + k) * center + k * drift + 0.5 * k * k * st * st;
