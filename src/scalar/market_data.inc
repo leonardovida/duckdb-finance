@@ -231,6 +231,149 @@ static unique_ptr<FunctionData> BindTradeSign(BindScalarFunctionInput &input) {
 	return nullptr;
 }
 
+// Trade costs in basis points for a signed side (+1 buy, -1 sell); any other side is unclassified and gives NULL.
+static bool TradeCostBps(double side, double from, double to, double base, double factor, double &out) {
+	out = factor * side * (to - from) / base * 10000.0;
+	return std::fabs(side) == 1.0 && from > 0.0 && to > 0.0 && base > 0.0;
+}
+
+// (side, price, benchmark): positive when the fill is worse than the benchmark.
+struct SlippageBpsOp {
+	static bool Compute(const double *in, double &out) {
+		return TradeCostBps(in[0], in[2], in[1], in[2], 1.0, out);
+	}
+};
+
+// (side, price, mid)
+struct EffectiveSpreadBpsOp {
+	static bool Compute(const double *in, double &out) {
+		return TradeCostBps(in[0], in[2], in[1], in[2], 2.0, out);
+	}
+};
+
+// (side, price, mid, later_mid)
+struct RealizedSpreadBpsOp {
+	static bool Compute(const double *in, double &out) {
+		return TradeCostBps(in[0], in[3], in[1], in[2], 2.0, out);
+	}
+};
+
+// (side, mid, later_mid)
+struct PriceImpactBpsOp {
+	static bool Compute(const double *in, double &out) {
+		return TradeCostBps(in[0], in[1], in[2], in[1], 2.0, out);
+	}
+};
+
+// Fills `quantity` against book levels in list order: average price, price of the last level reached, and the
+// quantity filled (less than `quantity` when the book is too thin).
+static void BookSweepFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	PreparedInputs lists(args);
+	DoubleListArg prices(args, lists, 0);
+	DoubleListArg sizes(args, lists, 1);
+	ExecuteStructRows<3>(args, result, [&](const PreparedInputs &input, idx_t row, array<double, 3> &v) {
+		auto price_entry = prices.Entry(input, row);
+		auto size_entry = sizes.Entry(input, row);
+		auto quantity = input.GetDouble(2, row);
+		if (price_entry.length != size_entry.length || prices.HasNullElement(price_entry) ||
+		    sizes.HasNullElement(size_entry) || !(quantity > 0.0) || !IsFinite(quantity)) {
+			return false;
+		}
+		// The average is accumulated around the first price, so equal prices give exactly that price.
+		double base = 0.0, cost = 0.0, filled = 0.0, last = 0.0;
+		for (idx_t i = 0; i < price_entry.length && filled < quantity; i++) {
+			auto price = prices.values[price_entry.offset + i];
+			auto size = sizes.values[size_entry.offset + i];
+			if (!IsFinite(price) || !IsFinite(size) || size < 0.0) {
+				return false;
+			}
+			if (size == 0.0) {
+				continue;
+			}
+			if (filled == 0.0) {
+				base = price;
+			}
+			auto rest = quantity - filled;
+			auto take = std::min(size, rest);
+			cost += (price - base) * take;
+			filled = size >= rest ? quantity : filled + take;
+			last = price;
+		}
+		v = {base + cost / filled, last, filled};
+		return filled > 0.0;
+	});
+}
+
+static LogicalType VolumeProfileType() {
+	return LogicalType::LIST(FinanceStructType({{"price_low", LogicalTypeId::DOUBLE},
+	                                            {"price_high", LogicalTypeId::DOUBLE},
+	                                            {"volume", LogicalTypeId::DOUBLE}}));
+}
+
+// Point of control and value area of a fin_volume_profile result. The area starts at the bin with the most volume
+// (ties: closest to the middle bin, then the lower one) and takes the larger neighbour, or both when they are equal,
+// until it holds `share` of the volume.
+static void ValueAreaFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	auto &bins = ListVector::GetChildMutable(args.data[0]);
+	bins.Flatten();
+	auto &fields = StructVector::GetEntries(bins);
+	const double *data[3];
+	for (idx_t f = 0; f < 3; f++) {
+		fields[f].Flatten();
+		data[f] = FlatVector::GetData<double>(fields[f]);
+	}
+	ExecuteStructRows<4>(args, result, [&](const PreparedInputs &input, idx_t row, array<double, 4> &v) {
+		auto share = args.ColumnCount() >= 2 ? input.GetDouble(1, row) : 0.7;
+		if (!(share > 0.0) || !(share <= 1.0)) {
+			throw InvalidInputException("share must be greater than 0 and at most 1");
+		}
+		auto &format = input.formats[0];
+		auto entry = UnifiedVectorFormat::GetData<list_entry_t>(format)[format.sel->get_index(row)];
+		const idx_t n = entry.length;
+		auto low_prices = data[0] + entry.offset;
+		auto high_prices = data[1] + entry.offset;
+		auto volumes = data[2] + entry.offset;
+		idx_t best = 0;
+		double total = 0.0;
+		auto from_middle = [&](idx_t i) { return 2 * i + 1 > n ? 2 * i + 1 - n : n - 2 * i - 1; };
+		for (idx_t i = 0; i < n; i++) {
+			for (idx_t f = 0; f < 3; f++) {
+				if (!FlatVector::Validity(fields[f]).RowIsValid(entry.offset + i)) {
+					return false;
+				}
+			}
+			if (!FlatVector::Validity(bins).RowIsValid(entry.offset + i) || !IsFinite(volumes[i]) || volumes[i] < 0.0) {
+				return false;
+			}
+			total += volumes[i];
+			if (volumes[i] > volumes[best] || (volumes[i] == volumes[best] && from_middle(i) < from_middle(best))) {
+				best = i;
+			}
+		}
+		if (!(total > 0.0) || !IsFinite(total)) {
+			return false;
+		}
+		const auto target = share * total * (1.0 - 1e-12);
+		idx_t low = best, high = best;
+		double held = volumes[best];
+		while (held < target && (low > 0 || high + 1 < n)) {
+			auto below = low > 0 ? volumes[low - 1] : -1.0;
+			auto above = high + 1 < n ? volumes[high + 1] : -1.0;
+			if (below >= above) {
+				held += below;
+				low--;
+			}
+			if (above >= below) {
+				held += above;
+				high++;
+			}
+		}
+		v = {(low_prices[best] + high_prices[best]) / 2.0, low_prices[low], high_prices[high],
+		     std::min(held / total, 1.0)};
+		return true;
+	});
+}
+
 enum class ListOp : uint8_t { SUM, MEAN, INVERSE_VOL, NORMALIZE, SCALE };
 
 static void ListScalarFunction(DataChunk &args, ExpressionState &, Vector &result, ListOp op) {

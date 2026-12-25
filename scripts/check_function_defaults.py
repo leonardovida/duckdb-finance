@@ -88,6 +88,7 @@ SAMPLES = {
     "present_value": "100.0",
     "price": "100.137",
     "principal": "1000.0",
+    "profile": "[{'price_low': 1.0, 'price_high': 2.0, 'volume': 3.0}, {'price_low': 2.0, 'price_high': 3.0, 'volume': 5.0 + i}]",
     "put_price": "6.0",
     "q": "0.4",
     "r": "sin(i * 1.7) / 50 + 0.0004",
