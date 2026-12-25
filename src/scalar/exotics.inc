@@ -50,22 +50,19 @@ static double AsianPrice(const OptionRow &o, int64_t observations) {
 		});
 		return std::make_pair(value, slope);
 	};
+	// Past the limit, exercise is certain or impossible and the limit itself prices it.
+	constexpr double LIMIT = 1e6;
 	double lo = -1.0;
 	double hi = 1.0;
-	while (conditional(lo).first > o.strike) {
+	while (lo > -LIMIT && conditional(lo).first > o.strike) {
 		lo *= 2.0;
-		if (lo < -1e6) {
-			return FIN_NAN;
-		}
 	}
-	while (conditional(hi).first < o.strike) {
+	while (hi < LIMIT && conditional(hi).first < o.strike) {
 		hi *= 2.0;
-		if (hi > 1e6) {
-			return FIN_NAN;
-		}
 	}
-	double x = 0.5 * (lo + hi);
-	for (idx_t i = 0; i < 200; i++) {
+	const bool bounded = lo > -LIMIT && hi < LIMIT;
+	double x = bounded ? 0.5 * (lo + hi) : lo > -LIMIT ? hi : lo;
+	for (idx_t i = 0; bounded && i < 200; i++) {
 		auto value = conditional(x);
 		(value.first < o.strike ? lo : hi) = x;
 		// Newton on the logarithm, which is close to linear in x.
@@ -99,32 +96,27 @@ static double FloatingLookbackPrice(const OptionRow &o) {
 	const double carry = o.rate - o.dividend_yield;
 	const double df_r = std::exp(-o.rate * o.ttm);
 	const double df_q = std::exp(-o.dividend_yield * o.ttm);
-	if (o.vol == 0.0) {
+	const double st = o.vol * std::sqrt(o.ttm);
+	if (st < 1e-12) {
 		const double terminal = o.spot * std::exp(carry * o.ttm);
 		return df_r * (o.call ? terminal - std::min(extreme, terminal) : std::max(extreme, terminal) - terminal);
 	}
 	const double var = o.vol * o.vol;
-	// The formula has a removable singularity at zero carry: average two symmetric neighbors there.
-	const double shift = 1e-5 * var;
-	if (std::fabs(carry) < shift) {
-		OptionRow up = o;
-		OptionRow down = o;
-		up.dividend_yield = o.rate - 2.0 * shift;
-		down.dividend_yield = o.rate + 2.0 * shift;
-		return 0.5 * (FloatingLookbackPrice(up) + FloatingLookbackPrice(down));
-	}
-	const double st = o.vol * std::sqrt(o.ttm);
 	const double sign = o.call ? 1.0 : -1.0;
 	const double log_ratio = std::log(o.spot / extreme);
 	const double d1 = (log_ratio + (carry + 0.5 * var) * o.ttm) / st;
 	const double d2 = d1 - st;
+	const double vanilla = sign * (o.spot * df_q * NormCDF(sign * d1) - extreme * df_r * NormCDF(sign * d2));
+	if (std::fabs(carry) <= 1e-8 * var) {
+		// Limit of the last term at zero carry, where it becomes 0 / 0.
+		return std::max(vanilla + o.spot * df_r * st * (NormPDF(d1) - sign * d1 * NormCDF(-sign * d1)), 0.0);
+	}
 	const double d3 = (log_ratio + (0.5 * var - carry) * o.ttm) / st;
 	const double ratio = var / (2.0 * carry);
 	const double log_power = -2.0 * (carry - 0.5 * var) * log_ratio / var;
-	const double value =
-	    sign * (o.spot * df_q * NormCDF(sign * d1) - extreme * df_r * NormCDF(sign * d2)) +
+	const double reset =
 	    sign * ratio * (extreme * df_r * ScaledNormCDF(log_power, -sign * d3) - o.spot * df_q * NormCDF(-sign * d1));
-	return std::max(value, 0.0);
+	return std::max(vanilla + reset, 0.0);
 }
 
 //! Fixed-strike lookback: a call pays max(maximum - strike, 0), a put max(strike - minimum, 0).
