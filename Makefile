@@ -101,10 +101,14 @@ benchmark: release
 doc-examples: $(TEST_BUILD)
 	python3 scripts/check_doc_examples.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)"
 
-.PHONY: covariance-example
-covariance-example: $(TEST_BUILD)
-	{ cat examples/pairwise_covariance.sql; printf "\n"; cat test/sql/covariance_workflow_tests.sql; } > "$(COVARIANCE_TRACE_SQL)"
-	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" "$(COVARIANCE_TRACE_SQL)" >/dev/null
+# The example with each group of its tests; the groups are independent, so `make -j` runs them side by side.
+COVARIANCE_CHECKS := $(addprefix covariance-example-,references_and_edits asset_ids_and_returns weights_and_scale)
+.PHONY: covariance-example $(COVARIANCE_CHECKS)
+covariance-example: $(COVARIANCE_CHECKS)
+
+$(COVARIANCE_CHECKS): covariance-example-%: $(TEST_BUILD)
+	{ cat examples/pairwise_covariance.sql; printf "\n"; cat test/sql/covariance/setup.sql test/sql/covariance/$*.sql; } > "$(COVARIANCE_TRACE_SQL).$*"
+	python3 scripts/run_sql_with_trace.py --duckdb "$(DUCKDB)" --extension "$(EXTENSION_PATH)" "$(COVARIANCE_TRACE_SQL).$*" >/dev/null
 
 test: smoke sqllogictest gold function-examples check-function-defaults doc-examples covariance-example
 
@@ -155,7 +159,8 @@ ci-static: check-yaml check-docs check-docs-site check-tests check-perf-tests ch
 
 ci-duckdb-smoke: smoke-quiet
 
-ci-duckdb: gold-quiet sqllogictest check-aggregate-numerics function-examples check-function-defaults doc-examples covariance-example
+# Longest first, so that parallel runs finish together.
+ci-duckdb: gold-quiet covariance-example check-aggregate-numerics doc-examples sqllogictest function-examples check-function-defaults
 
 ci: ci-static ci-duckdb
 
