@@ -196,6 +196,22 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	AddOverload(barrier, {varchar, varchar, number, number, number, number, number, number, number, number}, number,
 	            BarrierPriceFunction);
 	FinanceRegisterFunction(loader, std::move(barrier));
+	AddScalar(loader, "fin_barrier_discrete_level", {number, number, number, number}, number,
+	          BarrierDiscreteLevelFunction);
+	RegisterOptionFunction(loader, "fin_asian_price", AsianPriceFunction, {bigint});
+	AddScalar(loader, "fin_lookback_floating_price", {varchar, number, number, number, number, number, number}, number,
+	          LookbackFloatingPriceFunction);
+	AddScalar(loader, "fin_lookback_fixed_price", {varchar, number, number, number, number, number, number, number},
+	          number, LookbackFixedPriceFunction);
+	AddScalar(loader, "fin_spread_option_price",
+	          {varchar, number, number, number, number, number, number, number, number}, number,
+	          SpreadOptionPriceFunction);
+	AddScalar(loader, "fin_double_barrier_price",
+	          {varchar, varchar, number, number, number, number, number, number, number, number}, number,
+	          DoubleBarrierPriceFunction);
+	AddScalar(loader, "fin_heston_price",
+	          {varchar, number, number, number, number, number, number, number, number, number, number}, number,
+	          HestonPriceFunction);
 	AddScalar(loader, "fin_sabr_vol", {number, number, number, number, number, number, number, number}, number,
 	          SABRVolFunction);
 	AddScalar(loader, "fin_svi_total_variance", {number, number, number, number, number, number}, number,

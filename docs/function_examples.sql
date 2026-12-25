@@ -752,6 +752,10 @@ SELECT fin_bps(fin_z_spread(99.5, 0.05, 5.0, [1.0, 2.0, 5.0, 10.0], [0.035, 0.03
 -- fin_asian_geometric_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
 SELECT fin_asian_geometric_price('call', 100.0, 100.0, 1.0, 0.05, 0.2) AS price;
 
+-- fin_asian_price(spec, observations := 0)
+-- fin_asian_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0, observations := 0)
+SELECT fin_asian_price('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 12) AS price;
+
 -- fin_asset_or_nothing_price(spec)
 -- fin_asset_or_nothing_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
 SELECT fin_asset_or_nothing_price('call', 100.0, 100.0, 1.0, 0.05, 0.2) AS price;
@@ -764,6 +768,9 @@ SELECT fin_bachelier_implied_vol('call', 1.9, 100.0, 100.0, 1.0, 0.05) AS normal
 
 -- fin_bachelier_price(kind, forward, strike, ttm, rate, normal_vol)
 SELECT fin_bachelier_price('call', 100.0, 100.0, 1.0, 0.05, 5.0) AS price;
+
+-- fin_barrier_discrete_level(spot, barrier, vol, interval)
+SELECT fin_barrier_discrete_level(100.0, 120.0, 0.2, 1.0 / 252) AS shifted_barrier;
 
 -- fin_barrier_price(kind, barrier_type, spot, strike, barrier, ttm, rate, vol)
 -- fin_barrier_price(kind, barrier_type, spot, strike, barrier, rebate, ttm, rate, vol, dividend_yield := 0)
@@ -875,13 +882,25 @@ SELECT fin_bsm_zomma('call', 100.0, 100.0, 1.0, 0.05, 0.2) AS zomma;
 -- fin_digital_price(kind, spot, strike, ttm, rate, vol, dividend_yield := 0, payout := 1)
 SELECT fin_digital_price('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 10.0) AS price;
 
+-- fin_double_barrier_price(kind, barrier_type, spot, strike, lower, upper, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_double_barrier_price('call', 'knock-out', 100.0, 100.0, 80.0, 120.0, 1.0, 0.05, 0.25) AS price;
+
 -- fin_forward_price(spot, ttm, rate, dividend_yield := 0)
 SELECT fin_forward_price(100.0, 1.0, 0.05, 0.02) AS forward;
+
+-- fin_heston_price(kind, spot, strike, ttm, rate, v0, kappa, theta, sigma, rho, dividend_yield := 0)
+SELECT fin_heston_price('call', 100.0, 100.0, 1.0, 0.03, 0.04, 1.5, 0.06, 0.7, -0.6) AS price;
 
 -- fin_implied_forward(strike, call_price, put_price)
 -- fin_implied_forward(strike, call_price, put_price, ttm)
 SELECT fin_implied_forward(strike, call_price, put_price, 0.5) AS implied
 FROM (VALUES (90.0, 12.96, 0.74), (100.0, 5.88, 3.41), (110.0, 1.96, 9.24)) t(strike, call_price, put_price);
+
+-- fin_lookback_fixed_price(kind, spot, strike, extreme, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_lookback_fixed_price('call', 100.0, 95.0, 105.0, 1.0, 0.05, 0.3) AS price;
+
+-- fin_lookback_floating_price(kind, spot, extreme, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_lookback_floating_price('call', 120.0, 100.0, 0.5, 0.05, 0.3) AS price;
 
 -- fin_max_pain(strike, call_open_interest, put_open_interest)
 SELECT fin_max_pain(strike, call_oi, put_oi) AS max_pain
@@ -890,6 +909,9 @@ FROM (VALUES (90.0, 100, 800), (100.0, 500, 600), (110.0, 900, 50)) t(strike, ca
 -- fin_sabr_fit(strike, vol, forward, ttm, beta := 1)
 SELECT fin_sabr_fit(strike, vol, 100.0, 1.0, 0.5) AS sabr
 FROM (VALUES (80.0, 0.262), (90.0, 0.228), (100.0, 0.203), (110.0, 0.189), (120.0, 0.184)) t(strike, vol);
+
+-- fin_spread_option_price(kind, forward1, forward2, strike, ttm, rate, vol1, vol2, correlation)
+SELECT fin_spread_option_price('call', 100.0, 96.0, 4.0, 1.0, 0.05, 0.2, 0.1, 0.5) AS price;
 
 -- fin_svi_fit(k, w)
 -- fin_svi_fit(k, w, weight)

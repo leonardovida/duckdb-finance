@@ -526,6 +526,80 @@ SELECT
   assert_true('american dividend early exercise retained', fin_binomial_price('call', 150, 100, 1, .02, .2, .2, 200, 'american') > fin_binomial_price('call', 150, 100, 1, .02, .2, .2)),
   assert_true('american put early exercise retained', fin_binomial_price('put', 80, 100, 1, .1, .2, 0, 200, 'american') > fin_binomial_price('put', 80, 100, 1, .1, .2));
 
+-- Exotic options. Expected values come from QuantLib 1.44 closed forms unless noted.
+SELECT
+  assert_near('floating lookback call', fin_lookback_floating_price('call', 120, 100, .2, .1, .3, .06), 21.5620941117, 1e-9),
+  assert_near('floating lookback put', fin_lookback_floating_price('put', 120, 130, 1, .1, .3, .06), 27.9606153099, 1e-9),
+  assert_near('fixed lookback call', fin_lookback_fixed_price('call', 100, 95, 105, 1, .1, .3), 34.9485639750, 1e-9),
+  assert_near('fixed lookback put', fin_lookback_fixed_price('put', 100, 100, 98, 1, .1, .3), 16.4487459724, 1e-9),
+  assert_near('lookback zero carry is continuous', fin_lookback_floating_price('call', 100, 100, 1, .05, .2, .05),
+    (fin_lookback_floating_price('call', 100, 100, 1, .05, .2, .0501) + fin_lookback_floating_price('call', 100, 100, 1, .05, .2, .0499)) / 2, 1e-6),
+  assert_near('lookback zero carry call', fin_lookback_floating_price('call', 100, 100, 1, .05, .2, .05), 14.253482409203837, 1e-10),
+  assert_near('lookback zero carry put', fin_lookback_floating_price('put', 120, 130, 1, .05, .3, .05), 31.185804494811748, 1e-10),
+  assert_near('lookback zero carry tiny vol', fin_lookback_floating_price('call', 100, 100, 1, .05, 1e-7, .05), 7.589712481739e-6, 1e-12),
+  assert_near('fixed lookback zero carry tiny vol', fin_lookback_fixed_price('call', 100, 90, 100, 1, .05, 1e-7, .05), 10 * exp(-.05), 1e-5),
+  assert_near('lookback vanishing vol', fin_lookback_floating_price('call', 100, 100, 1, .05, 1e-200, .05), 0, 1e-12),
+  assert_eq('lookback at expiry', fin_lookback_floating_price('put', 120, 130, 0, .1, .3), 10.0),
+  assert_eq('fixed lookback at expiry', fin_lookback_fixed_price('call', 100, 95, 105, 0, .1, .3), 10.0),
+  assert_eq('lookback minimum above spot', fin_lookback_floating_price('call', 100, 101, 1, .05, .2), NULL),
+  assert_eq('fixed lookback maximum below spot', fin_lookback_fixed_price('call', 100, 95, 99, 1, .05, .2), NULL),
+  assert_eq('lookback null', fin_lookback_floating_price('call', 100, NULL, 1, .05, .2), NULL),
+  assert_near('double knock-out call', fin_double_barrier_price('call', 'knock-out', 100, 100, 80, 120, 1, .05, .25, .02), .5271485509540659, 1e-10),
+  assert_near('double knock-out put', fin_double_barrier_price('put', 'knock-out', 100, 100, 80, 120, 1, .05, .25, .02), .8282104029617798, 1e-10),
+  assert_near('double knock-in put', fin_double_barrier_price('put', 'knock-in', 100, 100, 80, 120, 1, .05, .25, .02), 7.398626644492216, 1e-10),
+  -- The eigenfunction series gives this value with the strike below the lower barrier.
+  assert_near('double barrier strike outside', fin_double_barrier_price('call', 'out', 100, 73.45485463917879, 88.49694638474347, 145.4135861247649, 28 / 365.0, 0, .4330213312261715), 21.51399572, 1e-6),
+  assert_near('wide double barrier is vanilla', fin_double_barrier_price('call', 'out', 100, 100, 1, 10000, 1, .05, .2), fin_bsm_price('call', 100, 100, 1, .05, .2), 1e-10),
+  assert_near('one remote barrier is a single barrier', fin_double_barrier_price('call', 'out', 100, 100, 90, 100000, 1, .05, .2), fin_barrier_price('call', 'down-out', 100, 100, 90, 1, .05, .2), 1e-9),
+  assert_near('narrow knock-out is worthless', fin_double_barrier_price('call', 'out', 100, 100, 99.9, 100.1, 1, 0, 1), 0, 1e-15),
+  assert_near('narrow knock-in is vanilla', fin_double_barrier_price('call', 'in', 100, 100, 99.9, 100.1, 1, 0, 1), fin_bsm_price('call', 100, 100, 1, 0, 1), 1e-12),
+  assert_near('knock-out carried through the barrier', fin_double_barrier_price('call', 'out', 100, 100, 99.9, 100.1, 1, 1, .001), 0, 1e-15),
+  assert_near('double barrier vanishing vol', fin_double_barrier_price('call', 'out', 100, 90, 80, 120, 1, 0, 1e-200), 10, 1e-12),
+  assert_eq('double barrier already hit', fin_double_barrier_price('call', 'out', 125, 100, 80, 120, 1, .05, .2), 0.0),
+  assert_eq('double barrier zero vol', fin_double_barrier_price('call', 'out', 100, 90, 80, 120, 1, 0, 0), 10.0),
+  assert_eq('double barrier crossed bounds', fin_double_barrier_price('call', 'out', 100, 100, 120, 80, 1, .05, .2), NULL),
+  assert_near('heston call', fin_heston_price('call', 100, 100, 1, .03, .04, 1.5, .06, .7, -.6, .01), 8.643575366907605, 1e-9),
+  assert_near('heston put', fin_heston_price('put', 100, 80, .2, .03, .04, 1.5, .06, .7, -.6, .01), .16959571944160706, 1e-9),
+  assert_near('heston without vol of variance', fin_heston_price('call', 100, 110, 1, .03, .04, 1.5, .04, 0, 0), fin_bsm_price('call', 100, 110, 1, .03, .2), 1e-12),
+  assert_near('heston tiny vol of variance', fin_heston_price('call', 100, 100, 1, .03, .04, 10, .04, 1e-6, 0), fin_bsm_price('call', 100, 100, 1, .03, .2), 1e-9),
+  assert_near('heston small vol of variance', fin_heston_price('call', 100, 100, 1, .03, .04, 10, .04, 1e-4, 0), fin_bsm_price('call', 100, 100, 1, .03, .2), 1e-6),
+  assert_near('heston parity', fin_put_call_parity(fin_heston_price('call', 100, 130, .1, .03, .04, 1, .04, 1, -.9), fin_heston_price('put', 100, 130, .1, .03, .04, 1, .04, 1, -.9), 100, 130, .1, .03), 0, 1e-10),
+  assert_eq('heston invalid correlation', fin_heston_price('call', 100, 100, 1, .03, .04, 1.5, .06, .7, -1.6), NULL),
+  assert_eq('heston at expiry', fin_heston_price('call', 110, 100, 0, .03, .04, 1.5, .06, .7, -.6), 10.0);
+SELECT
+  -- Monte Carlo with a geometric control variate: 6.15578 +- 0.00033 and 7.09802 +- 0.00038.
+  assert_near('asian 12 fixings', fin_asian_price('call', 100, 100, 1, .05, .2, 0, 12), 6.1556, 1e-3),
+  assert_near('asian 4 fixings', fin_asian_price('call', 100, 100, .5, .09, .3, 0, 4), 7.0972, 1e-3),
+  assert_near('asian single fixing is european', fin_asian_price('put', 100, 105, 1, .05, .2, .01, 1), fin_bsm_price('put', 100, 105, 1, .05, .2, .01), 1e-10),
+  assert_near('asian continuous limit', fin_asian_price('call', 100, 100, 1, .05, .2), fin_asian_price('call', 100, 100, 1, .05, .2, 0, 100000), 1e-4),
+  assert_true('asian above geometric', fin_asian_price('call', 100, 100, 1, .05, .2) > fin_asian_geometric_price('call', 100, 100, 1, .05, .2)),
+  assert_near('asian parity', fin_asian_price('call', 100, 90, 1, .05, .4) - fin_asian_price('put', 100, 90, 1, .05, .4),
+    100 * (1 - exp(-.05)) / .05 - 90 * exp(-.05), 1e-9),
+  assert_near('asian zero vol', fin_asian_price('call', 100, 90, 1, 0, 0, 0, 4), 10.0, 1e-12),
+  assert_near('asian tiny vol call', fin_asian_price('call', 100, 90, 1, .05, 1e-7, 0, 12), 12.133854643277, 1e-9),
+  assert_near('asian tiny vol put', fin_asian_price('put', 100, 90, 1, .05, 1e-7, 0, 12), 0, 1e-12),
+  assert_near('asian tiny vol worthless call', fin_asian_price('call', 100, 120, 1, .05, 1e-7, 0, 12), 0, 1e-12),
+  assert_eq('asian null', fin_asian_price('call', 100, NULL, 1, .05, .2), NULL),
+  -- Two-dimensional reference values from adaptive quadrature (scipy.integrate.quad).
+  assert_near('spread option', fin_spread_option_price('call', 100, 96, 4, 1, .05, .2, .1, .5), 6.566430837590353, 1e-9),
+  assert_near('spread option high correlation', fin_spread_option_price('call', 50, 90, 10, 2, .05, .5, .6, .9), .13344048168428138, 1e-9),
+  assert_near('spread option negative strike', fin_spread_option_price('call', 100, 96, -5, 1, .05, .2, .3, -.5), 20.830372417270986, 1e-9),
+  assert_near('exchange option', fin_spread_option_price('call', 100, 96, 0, 1, .05, .4, .3, .8), 10.964711054753666, 1e-9),
+  assert_near('spread parity', fin_spread_option_price('call', 100, 96, 7, 1, .05, .4, .3, .8) - fin_spread_option_price('put', 100, 96, 7, 1, .05, .4, .3, .8), exp(-.05) * (100 - 96 - 7), 1e-9),
+  assert_near('spread parity large variance', fin_spread_option_price('call', 100, 96, 7, 20, 0, 1.5, .8, -.9) - fin_spread_option_price('put', 100, 96, 7, 20, 0, 1.5, .8, -.9), -3, 1e-9),
+  assert_near('spread one asset', fin_spread_option_price('call', 100, 50, 45, 1, .05, .2, 0, .3), fin_black76_price('call', 100, 95, 1, .05, .2), 1e-9),
+  assert_near('spread perfect correlation', fin_spread_option_price('call', 100, 90, 5, 1, .03, .3, .3, 1), fin_black76_price('call', 10, 5, 1, .03, .3), 1e-3),
+  assert_eq('spread at expiry', fin_spread_option_price('call', 100, 90, 5, 0, .03, .3, .3, .5), 5.0),
+  assert_eq('spread invalid correlation', fin_spread_option_price('call', 100, 90, 5, 1, .03, .3, .3, 1.5), NULL),
+  assert_near('discrete up barrier', fin_barrier_discrete_level(100, 120, .3, 1 / 252.0), 120 * exp(.5825971579390107 * .3 / sqrt(252)), 1e-12),
+  assert_near('discrete down barrier', fin_barrier_discrete_level(100, 80, .3, 1 / 252.0), 80 * exp(-.5825971579390107 * .3 / sqrt(252)), 1e-12),
+  assert_eq('discrete barrier null', fin_barrier_discrete_level(100, 80, NULL, 1), NULL),
+  -- At zero volatility the spot moves in one direction, so only its end point can cross the barrier.
+  assert_near('barrier zero vol out', fin_barrier_price('call', 'up-out', 100, 90, 120, 1, .05, 0), fin_bsm_price('call', 100, 90, 1, .05, 0), 1e-12),
+  assert_near('barrier zero vol in', fin_barrier_price('call', 'up-in', 100, 90, 104, 1, .05, 0), fin_bsm_price('call', 100, 90, 1, .05, 0), 1e-12),
+  assert_near('barrier zero vol knocked out rebate', fin_barrier_price('call', 'up-out', 100, 90, 104, 3, 1, .05, 0), 3 * 100 / 104, 1e-12),
+  assert_near('barrier zero vol in rebate', fin_barrier_price('call', 'up-in', 100, 90, 120, 3, 1, .05, 0), 3 * exp(-.05), 1e-12);
+
 -- Strike from delta inverts fin_bsm_delta.
 SELECT assert_true('strike from delta round trip', bool_and(
   abs(fin_bsm_delta(kind, 100, fin_bsm_strike_from_delta(kind, d, 100, t, r, v, q), t, r, v, q) - d) < 1e-12))

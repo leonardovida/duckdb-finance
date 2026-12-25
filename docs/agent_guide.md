@@ -20,7 +20,7 @@ A plain-text index of the documentation is published at
 
 - The extension is called `finance`. Load it with
   `INSTALL finance FROM community; LOAD finance;`.
-- It registers 472 functions, all named `fin_*`. It targets DuckDB v2.0.1.
+- It registers 479 functions, all named `fin_*`. It targets DuckDB v2.0.1.
 - Functions are local and deterministic. Nothing fetches market data, curves,
   or calendars from a network.
 - Check the loaded version with `SELECT fin_version();`.
@@ -94,7 +94,7 @@ function is called.
 
 | Kind | Count | Call shape | Notes |
 |---|---|---|---|
-| `scalar` | 167 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
+| `scalar` | 174 | `SELECT fin_bsm_price('call', 100, 100, 1, 0.05, 0.2)` | Native C++. One value per row. |
 | `aggregate` | 120 | `SELECT fin_sharpe(r, 0.0, 252) FROM t` | Native C++. Also valid with `OVER (...)`. |
 | `macro` | 152 | `SELECT fin_cagr(r, annualization := 12) FROM t` | SQL macro, scalar or aggregate; some wrap a native aggregate. Only the aggregate macros listed in the reference run over a window frame. |
 | `table` | 33 | `SELECT * FROM fin_calendar('NYSE', DATE '2026-01-01', DATE '2026-01-31')` | Used in `FROM`. Several take a table or view name and column names as strings. |
@@ -205,6 +205,7 @@ the result.
 | Option price and Greeks | `fin_bsm_all` for a live European option, `fin_bsm_price` at expiry or zero volatility, `fin_black76_price` for futures, `fin_bachelier_price` for normal vol |
 | American option (listed US equities and ETFs) | `fin_american_price`, `fin_american_greeks`, `fin_american_all`, and `fin_american_implied_vol` for quotes |
 | Implied volatility | `fin_bsm_implied_vol`, `fin_black76_implied_vol`, `fin_bachelier_implied_vol` |
+| Exotic options | `fin_barrier_price`, `fin_double_barrier_price`, `fin_barrier_discrete_level` for daily observation, `fin_asian_price`, `fin_lookback_floating_price`, `fin_lookback_fixed_price`, `fin_spread_option_price`, `fin_digital_price`; `fin_heston_price` for stochastic volatility |
 | Volatility surface | `fin_svi_fit` and `fin_sabr_fit` per expiry, `fin_variance_swap_strike` for a VIX-style level, `fin_implied_forward` for the forward, `fin_bsm_strike_from_delta` for 25-delta strikes |
 | Discounting and cash flows | `fin_npv(rate, cashflows)` starts at time zero. Use `fin_irr` for equal periods. `fin_xirr` nets flows by date and annualizes on ACT/365F. Fewer than two dates with a nonzero balance give `NULL`. |
 | Bonds with settlement and maturity dates | `fin_bond_price_dates`, `fin_bond_ytm_dates`, `fin_bond_analytics`, `fin_bond_cashflows` |
