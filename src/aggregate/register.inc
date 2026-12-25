@@ -3,6 +3,7 @@ void RegisterFinanceAggregates(ExtensionLoader &loader) {
 	RegisterTechnicalAggregates(loader);
 	RegisterTechnicalVolumeIndicators(loader);
 	RegisterTechnicalSignals(loader);
+	RegisterOrderFlowIndicators(loader);
 	RegisterMarketVolumeAggregates(loader);
 	RegisterBarAggregates(loader);
 	AggregateFunctionSet sortino_set(FinanceFunctionName("fin_sortino"));
@@ -39,4 +40,5 @@ void RegisterFinanceAggregates(ExtensionLoader &loader) {
 	RegisterReturnsRiskAggregates(loader);
 	RegisterRatioAggregates(loader);
 	RegisterStatisticsAggregates(loader);
+	RegisterOptionSurfaceAggregates(loader);
 }

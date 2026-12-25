@@ -19,6 +19,9 @@
 -- signature that has at least N names and whose `name:TYPE` hints (optional)
 -- match its argument types.
 
+-- fin_book_sweep(prices, sizes, quantity)
+SELECT fin_book_sweep([100.02, 100.03, 100.05], [300, 500, 1000], 1000) AS fill;
+
 -- fin_bps(x)
 SELECT fin_bps(0.0125) AS bps;
 
@@ -42,6 +45,10 @@ SELECT fin_clip(12.0, 0.0, 10.0) AS clipped;
 SELECT fin_cmf(high, low, close, volume, 20 ORDER BY ts) AS cmf
 FROM (SELECT i AS ts, 100 + 3 * sin(i / 4) + i / 10 AS close, close + 1.5 AS high, close - 0.5 AS low, close + 0.5 AS open, 1000 + 10 * (i % 9) AS volume FROM range(60) t(i));
 
+-- fin_corwin_schultz_spread(high, low, close)
+SELECT fin_corwin_schultz_spread(high, low, close ORDER BY d) AS spread
+FROM (VALUES (DATE '2026-01-05', 101.0, 99.0, 100.0), (DATE '2026-01-06', 101.2, 99.1, 100.4), (DATE '2026-01-07', 101.1, 99.3, 99.8)) t(d, high, low, close);
+
 -- fin_cross(a, b)
 WITH averages AS (
   SELECT ts, fin_ema(close, 5) OVER w AS fast, fin_ema(close, 20) OVER w AS slow
@@ -52,6 +59,9 @@ SELECT ts, fin_cross(fast, slow) OVER (ORDER BY ts ROWS BETWEEN UNBOUNDED PRECED
 FROM averages
 QUALIFY signal <> 0
 ORDER BY ts;
+
+-- fin_effective_spread_bps(side, price, mid)
+SELECT fin_effective_spread_bps(1, 100.05, 100.0) AS effective_bps;
 
 -- fin_from_bps(bps)
 SELECT fin_from_bps(125.0) AS decimal_rate;
@@ -93,14 +103,27 @@ FROM (SELECT TIMESTAMP '2026-01-02 09:30:00' + to_minutes(i) AS ts, 100 + i AS o
 GROUP BY bar_ts
 ORDER BY bar_ts;
 
+-- fin_order_flow_imbalance(bid, bid_size, ask, ask_size)
+SELECT fin_order_flow_imbalance(bid, bid_size, ask, ask_size ORDER BY ts) AS ofi
+FROM (VALUES (1, 100.00, 500.0, 100.02, 400.0), (2, 100.00, 700.0, 100.02, 300.0), (3, 100.01, 200.0, 100.03, 600.0)) t(ts, bid, bid_size, ask, ask_size);
+
 -- fin_pivot_points
 SELECT fin_pivot_points(105.0, 99.0, 102.0, 'camarilla') AS levels;
+
+-- fin_price_impact_bps(side, mid, later_mid)
+SELECT fin_price_impact_bps(1, 100.0, 100.02) AS impact_bps;
+
+-- fin_realized_spread_bps(side, price, mid, later_mid)
+SELECT fin_realized_spread_bps(1, 100.05, 100.0, 100.02) AS realized_bps;
 
 -- fin_round_to_tick(price, tick, mode := 'nearest')
 SELECT fin_round_to_tick(100.037, 0.05, 'nearest') AS price;
 
 -- fin_safe_div(numerator, denominator, fallback := NULL)
 SELECT fin_safe_div(1.0, 0.0, 0.0) AS ratio;
+
+-- fin_slippage_bps(side, price, benchmark)
+SELECT fin_slippage_bps(1, 100.05, 100.0) AS slippage_bps;
 
 -- fin_student_t_cdf(x, df)
 SELECT fin_student_t_cdf(2.228139, 10.0) AS p;
@@ -422,6 +445,11 @@ FROM (VALUES (0.01), (-0.04), (0.02), (-0.01), (0.03), (-0.02), (0.005), (0.015)
 SELECT fin_theils_u(x, y) AS theils_u
 FROM (VALUES ('a', 'u'), ('a', 'u'), ('b', 'v'), ('b', 'v'), ('a', 'v'), ('b', 'u')) t(x, y);
 
+-- fin_tick_sign(price)
+SELECT ts, price, fin_tick_sign(price) OVER (ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS side
+FROM (VALUES (1, 100.0), (2, 100.1), (3, 100.1), (4, 99.9), (5, 99.9)) t(ts, price)
+ORDER BY ts;
+
 -- fin_to_log_return
 SELECT fin_to_log_return(0.05) AS log_return;
 
@@ -467,6 +495,10 @@ FROM (VALUES (0.01), (-0.02), (0.015), (-0.005)) t(r);
 
 -- fin_validate_return(r, max_abs := 1)
 SELECT fin_validate_return(0.05) AS ok, fin_validate_return(-1.5) AS below_total_loss;
+
+-- fin_value_area(profile, share := 0.7)
+SELECT fin_value_area(fin_volume_profile(price, volume, 10), 0.7) AS area
+FROM (SELECT 100 + 2 * sin(i / 7) AS price, 100 + i % 9 AS volume FROM range(200) t(i));
 
 -- fin_volatility(r, annualization := 252, ddof := 1)
 SELECT fin_volatility(r, 252, 1) AS volatility
@@ -768,6 +800,9 @@ SELECT fin_bsm_rho('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 'market') AS rho_p
 -- fin_bsm_speed(kind, spot, strike, ttm, rate, vol, dividend_yield := 0)
 SELECT fin_bsm_speed('call', 100.0, 100.0, 1.0, 0.05, 0.2) AS speed;
 
+-- fin_bsm_strike_from_delta(kind, delta, spot, ttm, rate, vol, dividend_yield := 0)
+SELECT fin_bsm_strike_from_delta('put', -0.25, 100.0, 0.25, 0.05, 0.2) AS strike;
+
 -- fin_bsm_theta(spec, unit := 'year')
 -- fin_bsm_theta(kind, spot, strike, ttm, rate, vol, dividend_yield := 0, unit := 'year')
 SELECT fin_bsm_theta('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 'day') AS theta_per_day;
@@ -798,6 +833,28 @@ SELECT fin_digital_price('call', 100.0, 100.0, 1.0, 0.05, 0.2, 0.0, 10.0) AS pri
 
 -- fin_forward_price(spot, ttm, rate, dividend_yield := 0)
 SELECT fin_forward_price(100.0, 1.0, 0.05, 0.02) AS forward;
+
+-- fin_implied_forward(strike, call_price, put_price)
+-- fin_implied_forward(strike, call_price, put_price, ttm)
+SELECT fin_implied_forward(strike, call_price, put_price, 0.5) AS implied
+FROM (VALUES (90.0, 12.96, 0.74), (100.0, 5.88, 3.41), (110.0, 1.96, 9.24)) t(strike, call_price, put_price);
+
+-- fin_max_pain(strike, call_open_interest, put_open_interest)
+SELECT fin_max_pain(strike, call_oi, put_oi) AS max_pain
+FROM (VALUES (90.0, 100, 800), (100.0, 500, 600), (110.0, 900, 50)) t(strike, call_oi, put_oi);
+
+-- fin_sabr_fit(strike, vol, forward, ttm, beta := 1)
+SELECT fin_sabr_fit(strike, vol, 100.0, 1.0, 0.5) AS sabr
+FROM (VALUES (80.0, 0.262), (90.0, 0.228), (100.0, 0.203), (110.0, 0.189), (120.0, 0.184)) t(strike, vol);
+
+-- fin_svi_fit(k, w)
+-- fin_svi_fit(k, w, weight)
+SELECT fin_svi_fit(ln(strike / 100.0), vol * vol * 0.5) AS svi
+FROM (VALUES (80.0, 0.262), (90.0, 0.228), (95.0, 0.214), (100.0, 0.203), (110.0, 0.189), (120.0, 0.184)) t(strike, vol);
+
+-- fin_variance_swap_strike(strike, call_price, put_price, forward, ttm, rate := 0)
+SELECT 100 * sqrt(fin_variance_swap_strike(strike, call_price, put_price, 102.5, 0.5, 0.05)) AS vix_style
+FROM (VALUES (90.0, 12.96, 0.74), (100.0, 5.88, 3.41), (110.0, 1.96, 9.24)) t(strike, call_price, put_price);
 
 -- fin_option_market_spec
 SELECT fin_option_market_spec('call', 100.0, 100.0, DATE '2026-12-18', DATE '2026-01-02', 0.05, 0.2) AS spec;

@@ -218,6 +218,36 @@ SELECT *
 FROM fin_tick_bars('ticks', 'ts', 'price', 2);
 ```
 
+Trade cost analysis: classify each trade, join the midpoint a second later and
+split the effective spread into what the liquidity provider keeps and the price
+impact. The two parts add up to the effective spread.
+
+```sql
+WITH quotes AS (
+  SELECT ts, price, volume, fin_mid(bid, ask) AS mid, fin_trade_sign(price, bid, ask, lag(price) OVER (ORDER BY ts)) AS side
+  FROM (SELECT ts, price + CASE WHEN volume > 15 THEN 0.03 ELSE -0.03 END AS price, volume, bid, ask FROM ticks)
+)
+SELECT
+  t.ts, t.side,
+  fin_effective_spread_bps(t.side, t.price, t.mid) AS effective,
+  fin_realized_spread_bps(t.side, t.price, t.mid, q.mid) AS realized,
+  fin_price_impact_bps(t.side, t.mid, q.mid) AS impact
+FROM quotes t ASOF JOIN quotes q ON q.ts >= t.ts + INTERVAL 1 SECOND
+ORDER BY t.ts;
+```
+
+Order flow: the change in depth at the best quotes, trade signs without quotes,
+and the cost of an order that walks the book.
+
+```sql
+SELECT
+  fin_order_flow_imbalance(bid, bid_size, ask, ask_size ORDER BY ts) AS order_flow_imbalance,
+  fin_tick_sign(price ORDER BY ts) AS last_trade_side,
+  fin_value_area(fin_volume_profile(price, volume, 4)) AS value_area,
+  fin_book_sweep([100.02, 100.03, 100.05], [300, 500, 1000], 1000) AS market_order
+FROM ticks;
+```
+
 Microstructure note: these helpers are designed for local validation and simple
 signal construction. For exchange-grade analysis, normalize timestamps, session
 filters, quote conditions, trade corrections, and venue-specific rules before
@@ -327,3 +357,60 @@ EXECUTE account_summary(42, DATE '2024-06-01');
   `fin_backtest` are SQL, so never build them from user input.
 - Load the extension once per process and keep the connection open.
 - Precompute daily results (`pnl` above) in a table and calculate ratios on read.
+
+## Playbook 10: Volatility Surface Signals
+
+Goal: turn option quotes into one row of signals per expiry: the implied
+forward, a VIX-style volatility, a fitted smile, the 25-delta risk reversal and
+the max-pain strike.
+
+```sql
+CREATE OR REPLACE TEMP TABLE chain AS
+WITH strikes AS (
+  SELECT ttm, k::DOUBLE AS strike,
+         fin_svi_vol(ln(k / (100 * exp(0.03 * ttm))), ttm, 0.01 * ttm, 0.10 * ttm, -0.5, 0.0, 0.2) AS vol
+  FROM (VALUES (0.25), (0.50)) e(ttm), range(60, 145, 5) s(k)
+)
+SELECT ttm, strike, kind, fin_bsm_price(kind, 100, strike, ttm, 0.03, vol) AS mid,
+       1000 - 8 * abs(strike - IF(kind = 'call', 110, 95)) AS open_interest
+FROM strikes, (VALUES ('call'), ('put')) k(kind);
+
+CREATE OR REPLACE TEMP TABLE wide AS
+SELECT ttm, strike,
+       any_value(mid) FILTER (kind = 'call') AS call_mid, any_value(mid) FILTER (kind = 'put') AS put_mid,
+       sum(open_interest) FILTER (kind = 'call') AS call_oi, sum(open_interest) FILTER (kind = 'put') AS put_oi
+FROM chain
+GROUP BY ttm, strike;
+
+WITH forwards AS (
+  SELECT ttm, fin_implied_forward(strike, call_mid, put_mid, ttm) AS f, fin_max_pain(strike, call_oi, put_oi) AS max_pain
+  FROM wide
+  GROUP BY ttm
+), quotes AS (
+  -- Out-of-the-money options carry the volatility information.
+  SELECT w.*, f.forward, f.discount_factor, f.rate, max_pain, ln(strike / f.forward) AS k,
+         IF(strike >= f.forward, fin_black76_implied_vol('call', call_mid, f.forward, strike, ttm, f.rate),
+            fin_black76_implied_vol('put', put_mid, f.forward, strike, ttm, f.rate)) AS iv
+  FROM wide w JOIN forwards USING (ttm)
+), smiles AS (
+  SELECT ttm, any_value(forward) AS forward, any_value(rate) AS rate, any_value(max_pain) AS max_pain,
+         100 * sqrt(fin_variance_swap_strike(strike, call_mid, put_mid, forward, ttm, rate)) AS vix_style,
+         fin_svi_fit(k, iv * iv * ttm) AS svi
+  FROM quotes
+  GROUP BY ttm
+), wings AS (
+  SELECT *, fin_svi_vol(0, ttm, svi.a, svi.b, svi.rho, svi.m, svi.sigma) AS atm_vol,
+         fin_bsm_strike_from_delta('call', 0.25, 100, ttm, rate, atm_vol) AS call_25d,
+         fin_bsm_strike_from_delta('put', -0.25, 100, ttm, rate, atm_vol) AS put_25d
+  FROM smiles
+)
+SELECT ttm, round(forward, 2) AS forward, max_pain, round(vix_style, 2) AS vix_style, round(atm_vol, 4) AS atm_vol,
+       round(fin_svi_vol(ln(call_25d / forward), ttm, svi.a, svi.b, svi.rho, svi.m, svi.sigma)
+             - fin_svi_vol(ln(put_25d / forward), ttm, svi.a, svi.b, svi.rho, svi.m, svi.sigma), 4) AS risk_reversal_25d
+FROM wings
+ORDER BY ttm;
+```
+
+Desk note: the 25-delta strikes use the at-the-money volatility, a common
+shortcut. Recompute them with the fitted volatility at each strike when the
+skew is steep.

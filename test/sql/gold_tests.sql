@@ -526,6 +526,125 @@ SELECT
   assert_true('american dividend early exercise retained', fin_binomial_price('call', 150, 100, 1, .02, .2, .2, 200, 'american') > fin_binomial_price('call', 150, 100, 1, .02, .2, .2)),
   assert_true('american put early exercise retained', fin_binomial_price('put', 80, 100, 1, .1, .2, 0, 200, 'american') > fin_binomial_price('put', 80, 100, 1, .1, .2));
 
+-- Strike from delta inverts fin_bsm_delta.
+SELECT assert_true('strike from delta round trip', bool_and(
+  abs(fin_bsm_delta(kind, 100, fin_bsm_strike_from_delta(kind, d, 100, t, r, v, q), t, r, v, q) - d) < 1e-12))
+FROM (VALUES ('call', .25), ('call', .5), ('call', .9), ('put', -.25), ('put', -.1), ('put', -.75)) a(kind, d),
+     unnest([.02, 1, 5]) b(t), unnest([-.01, .05]) c(r), unnest([.05, .6]) e(v), unnest([0, .03]) f(q)
+WHERE abs(d) < exp(-q * t);
+SELECT
+  assert_near('at the money forward strike', fin_bsm_strike_from_delta('call', .5, 100, 1, .05, .2), 100 * exp(.05 + .02), 1e-10),
+  assert_eq('put delta must be negative', fin_bsm_strike_from_delta('put', .25, 100, 1, .05, .2), NULL),
+  assert_eq('call delta above the dividend discount', fin_bsm_strike_from_delta('call', .99, 100, 1, .05, .2, .05), NULL),
+  assert_eq('strike from delta zero vol', fin_bsm_strike_from_delta('call', .25, 100, 1, .05, 0), NULL),
+  assert_eq('strike from delta null', fin_bsm_strike_from_delta('call', NULL, 100, 1, .05, .2), NULL);
+
+-- Option-chain aggregates over a flat 20% smile (a one-point strike step overstates variance by 3.2e-5): forward 100 * exp((0.05 - 0.01) * 0.5), discount exp(-0.05 * 0.5).
+CREATE OR REPLACE TEMP TABLE flat_chain AS
+SELECT k::DOUBLE AS k, fin_bsm_price('call', 100, k, .5, .05, .2, .01) AS c, fin_bsm_price('put', 100, k, .5, .05, .2, .01) AS p
+FROM range(20, 401) t(k);
+CREATE OR REPLACE TEMP TABLE long_chain AS
+SELECT k, 'call' AS kind, c AS price FROM flat_chain UNION ALL SELECT k, 'put', p FROM flat_chain;
+SELECT
+  assert_near('implied forward', f.forward, 100 * exp(.02), 1e-9),
+  assert_near('implied discount factor', f.discount_factor, exp(-.025), 1e-12),
+  assert_near('implied rate', f.rate, .05, 1e-11),
+  assert_eq('implied forward strikes', f.strikes, 381.0),
+  assert_eq('implied forward without ttm', g.rate, NULL),
+  assert_near('implied forward without ttm forward', g.forward, f.forward, 0)
+FROM (SELECT fin_implied_forward(k, c, p, .5) AS f, fin_implied_forward(k, c, p) AS g FROM flat_chain);
+SELECT
+  assert_near('implied forward long chain',
+    fin_implied_forward(k, CASE WHEN kind = 'call' THEN price END, CASE WHEN kind = 'put' THEN price END).forward, 100 * exp(.02), 1e-9),
+  assert_near('variance swap long chain',
+    fin_variance_swap_strike(k, CASE WHEN kind = 'call' THEN price END, CASE WHEN kind = 'put' THEN price END, 100 * exp(.02), .5, .05), .04, 4e-5)
+FROM long_chain;
+SELECT
+  assert_near('variance swap flat smile', fin_variance_swap_strike(k, c, p, 100 * exp(.02), .5, .05), .04, 4e-5),
+  assert_near('variance swap one side at the money',
+    fin_variance_swap_strike(k, CASE WHEN k >= 103 THEN c END, CASE WHEN k <= 102 THEN p END, 100 * exp(.02), .5, .05),
+    fin_variance_swap_strike(k, c, p, 100 * exp(.02), .5, .05), 1e-12),
+  assert_eq('variance swap forward below all strikes', fin_variance_swap_strike(k, c, p, 10, .5, .05), NULL)
+FROM flat_chain;
+-- Hand computation: K0 = 100, Q = (5, 6.5, 4), dK = 10; 2 exp(0) / 1 * sum(dK / K^2 Q) - (101 / 100 - 1)^2.
+SELECT
+  assert_near('variance swap by hand', fin_variance_swap_strike(k, c, p, 101, 1),
+    2 * (10 / 8100.0 * 5 + 10 / 10000.0 * 6.5 + 10 / 12100.0 * 4) - .0001, 1e-15),
+  assert_eq('max pain', fin_max_pain(k, coi, poi), 100.0),
+  assert_eq('implied forward single strike', fin_implied_forward(k, c, p) FILTER (k = 90), NULL),
+  assert_eq('max pain empty', fin_max_pain(k, coi, poi) FILTER (false), NULL),
+  assert_eq('max pain without contracts', fin_max_pain(k, 0, 0), NULL),
+  assert_eq('max pain negative interest', fin_max_pain(k, -coi, poi), NULL)
+FROM (VALUES (90.0, 12.0, 5.0, 10, 80), (100.0, 7.0, 6.0, 50, 60), (110.0, 4.0, 14.0, 90, 5)) t(k, c, p, coi, poi);
+-- Max pain against the definition: total payout of every contract at each candidate strike.
+WITH oi AS (SELECT g, k::DOUBLE AS k, hash(g, k, 1) % 1000 AS coi, hash(g, k, 2) % 1000 AS poi FROM range(20) a(g), range(50, 150, 5) b(k)),
+payout AS (SELECT s.g, s.k AS s, sum(o.coi * greatest(s.k - o.k, 0) + o.poi * greatest(o.k - s.k, 0)) AS total
+           FROM oi s JOIN oi o USING (g) GROUP BY ALL)
+SELECT assert_true('max pain brute force', bool_and(m = e))
+FROM (SELECT g, fin_max_pain(k, coi, poi) AS m FROM oi GROUP BY g) JOIN (SELECT g, arg_min(s, (total, s)) AS e FROM payout GROUP BY g) USING (g);
+SELECT assert_true('max pain window', bool_and(m = 100.0))
+FROM (SELECT fin_max_pain(k, coi, poi) OVER () AS m FROM (VALUES (90.0, 10, 80), (100.0, 50, 60), (110.0, 90, 5)) t(k, coi, poi));
+
+-- Smile fits recover the parameters that generated the points, in any row order and with extra noise-free points.
+SELECT
+  assert_near('svi fit a', f.a, .02, 1e-6), assert_near('svi fit b', f.b, .1, 1e-6),
+  assert_near('svi fit rho', f.rho, -.4, 1e-5), assert_near('svi fit m', f.m, .05, 1e-6),
+  assert_near('svi fit sigma', f.sigma, .15, 1e-5), assert_near('svi fit rmse', f.rmse, 0, 1e-9),
+  assert_near('svi weighted fit', w.sigma, .15, 1e-5), assert_true('svi fit order independent', f = r)
+FROM (SELECT fin_svi_fit(k, v) AS f, fin_svi_fit(k, v, 1 + abs(k)) AS w, fin_svi_fit(k, v ORDER BY hash(k)) AS r
+      FROM (SELECT i / 20.0 AS k, fin_svi_total_variance(i / 20.0, .02, .1, -.4, .05, .15) AS v FROM range(-12, 13) t(i)));
+SELECT
+  assert_near('sabr fit alpha', f.alpha, .3, 1e-6), assert_eq('sabr fit beta', f.beta, .7),
+  assert_near('sabr fit rho', f.rho, -.35, 1e-5), assert_near('sabr fit nu', f.nu, .6, 1e-5),
+  assert_near('sabr fit rmse', f.rmse, 0, 1e-8), assert_near('sabr fit default beta', d.beta, 1, 0)
+FROM (SELECT fin_sabr_fit(k, v, 50, 1.5, .7) AS f, fin_sabr_fit(k, v, 50, 1.5) AS d
+      FROM (SELECT k, fin_sabr_vol(50, k, 1.5, .3, .7, -.35, .6) AS v FROM range(25, 100, 5) t(k)));
+SELECT
+  assert_true('svi flat smile', f.rmse < 1e-9 AND abs(fin_svi_total_variance(.1, f.a, f.b, f.rho, f.m, f.sigma) - .04) < 1e-8),
+  assert_eq('svi too few strikes', fin_svi_fit(k, .04) FILTER (k < .3), NULL),
+  assert_eq('svi negative variance', fin_svi_fit(k, -.04), NULL),
+  assert_eq('sabr too few strikes', fin_sabr_fit(k, .2, 1, 1) FILTER (k < .3), NULL)
+FROM (SELECT *, fin_svi_fit(k, .04) OVER () AS f FROM (SELECT i / 10.0 AS k FROM range(1, 11) t(i))) GROUP BY f;
+-- Points from a slice that dips below zero: the fit stays non-negative and rmse is the residual alone.
+WITH points AS (
+  SELECT k, w FROM (SELECT -.7 + i * .1 AS k, -.02 + .1 * sqrt((-.7 + i * .1) ** 2 + .01) AS w FROM range(15) t(i)) WHERE w > 0
+), fit AS (SELECT fin_svi_fit(k, w) AS f FROM points)
+SELECT
+  assert_true('svi fit never negative', (SELECT bool_and(coalesce(fin_svi_total_variance(-2 + i / 1000.0, f.a, f.b, f.rho, f.m, f.sigma) >= 0, false)) FROM range(4001) g(i))),
+  assert_true('svi constrained fit is close', f.rmse < .01),
+  assert_near('svi rmse is the residual', f.rmse, (SELECT sqrt(avg((fin_svi_total_variance(k, f.a, f.b, f.rho, f.m, f.sigma) - w) ** 2)) FROM points), 1e-12)
+FROM fit;
+-- NULL rows are skipped, invalid points make the result NULL.
+SELECT
+  assert_eq('sabr fit skips null rows', fin_sabr_fit(k, v, 100, 1), fin_sabr_fit(k, v, 100, 1) FILTER (k IS NOT NULL AND v IS NOT NULL)),
+  assert_eq('svi fit skips null rows', fin_svi_fit(k / 100, v), fin_svi_fit(k / 100, v) FILTER (k IS NOT NULL AND v IS NOT NULL)),
+  assert_eq('sabr fit all null', fin_sabr_fit(NULL, v, 100, 1), NULL),
+  assert_eq('sabr fit zero vol', fin_sabr_fit(k, IF(k = 90, 0, v), 100, 1), NULL),
+  assert_eq('sabr fit negative strike', fin_sabr_fit(IF(k = 90, -k, k), v, 100, 1), NULL),
+  assert_eq('sabr fit infinite vol', fin_sabr_fit(k, IF(k = 90, 'inf'::DOUBLE, v), 100, 1), NULL),
+  assert_eq('implied forward negative price', fin_implied_forward(k, -v, v), NULL),
+  assert_eq('variance swap infinite price', fin_variance_swap_strike(k, 'inf'::DOUBLE, v, 100, 1), NULL),
+  assert_eq('implied forward all null', fin_implied_forward(k, NULL, NULL), NULL)
+FROM (SELECT IF(i = 3, NULL, 80.0 + 5 * i)::DOUBLE AS k, IF(i = 5, NULL, .2 + .001 * abs(i - 4))::DOUBLE AS v FROM range(10) t(i));
+-- Sliding windows equal the same rows aggregated in a group. Only 17 windows reach close enough to the forward for a variance strike.
+CREATE OR REPLACE TEMP TABLE smile_rows AS
+SELECT k, c, p, .2 + .0005 * abs(k - 100) AS v FROM flat_chain WHERE k BETWEEN 80 AND 125;
+SELECT
+  assert_true('implied forward window', bool_and(w.f IS NOT DISTINCT FROM g.f)),
+  assert_true('variance swap window', bool_and(w.s IS NOT DISTINCT FROM g.s)),
+  assert_true('sabr fit window', bool_and(w.z IS NOT DISTINCT FROM g.z)),
+  assert_true('svi fit window', bool_and(w.r IS NOT DISTINCT FROM g.r)),
+  assert_true('windows have results', count(w.f) = 45 AND count(w.s) = 17 AND count(w.z) > 40 AND count(w.r) > 40)
+FROM (
+  SELECT k, fin_implied_forward(k, c, p, .5) OVER win AS f, fin_variance_swap_strike(k, c, p, 100, .5, .05) OVER win AS s,
+         fin_sabr_fit(k, v, 100, .5) OVER win AS z, fin_svi_fit(ln(k / 100), v * v * .5) OVER win AS r
+  FROM smile_rows WINDOW win AS (ORDER BY k ROWS BETWEEN 10 PRECEDING AND CURRENT ROW)
+) w JOIN (
+  SELECT a.k, fin_implied_forward(b.k, b.c, b.p, .5) AS f, fin_variance_swap_strike(b.k, b.c, b.p, 100, .5, .05) AS s,
+         fin_sabr_fit(b.k, b.v, 100, .5) AS z, fin_svi_fit(ln(b.k / 100), b.v * b.v * .5) AS r
+  FROM smile_rows a JOIN smile_rows b ON b.k BETWEEN a.k - 10 AND a.k GROUP BY a.k
+) g USING (k);
+
 -- American options. Expected values come from QuantLib 1.44 (QdFpAmericanEngine, high-precision scheme), with
 -- vega, theta and rho from central differences.
 CREATE OR REPLACE TEMP TABLE american_cases AS SELECT * FROM (VALUES
@@ -3084,6 +3203,99 @@ SELECT
   assert_near('roll spread sliding frame', max(w) FILTER (WHERE i = 39), 0.1108257774219274, 1e-12)
 FROM series;
 
+-- Order flow and spread estimators.
+WITH quotes(i, bid, bid_size, ask, ask_size) AS (VALUES
+  (0, 10.0, 5.0, 11.0, 7.0), (1, 10.0, 8.0, 11.0, 6.0), (2, 10.5, 4.0, 11.0, 6.0), (3, 10.0, 9.0, 10.5, 2.0),
+  (4, NULL, 9.0, 10.5, 2.0), (5, 10.0, 9.0, 11.0, 3.0)
+), series AS (
+  SELECT i, fin_order_flow_imbalance(bid, bid_size, ask, ask_size) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v,
+    fin_order_flow_imbalance(bid, bid_size, ask, ask_size) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS e
+  FROM quotes
+)
+SELECT
+  -- updates: (8 - 5) - (6 - 7) = 4; 4 - 0 = 4; -4 - 2 = -6; 0 - (0 - 2) = 2
+  assert_eq('order flow imbalance series', list(v ORDER BY i), [0.0, 4.0, 8.0, 2.0, 2.0, 4.0]),
+  assert_eq('order flow imbalance per update', list(e ORDER BY i)[2:4], [4.0, 4.0, -6.0]),
+  assert_eq('order flow imbalance grouped', (SELECT fin_order_flow_imbalance(bid, bid_size, ask, ask_size ORDER BY i) FROM quotes), 4.0::DOUBLE),
+  assert_eq('order flow imbalance negative size', (SELECT fin_order_flow_imbalance(bid, -bid_size, ask, ask_size ORDER BY i) FROM quotes), NULL)
+FROM series;
+
+WITH series AS (
+  SELECT i, fin_tick_sign(p) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v
+  FROM (VALUES (0, 5.0), (1, 5.0), (2, 6.0), (3, 6.0), (4, NULL), (5, 5.5), (6, 5.5), (7, 'nan'::DOUBLE)) t(i, p)
+)
+SELECT assert_eq('tick sign series', list(v ORDER BY i), [0.0, 0.0, 1.0, 1.0, 1.0, -1.0, -1.0, NULL]) FROM series;
+
+SELECT assert_eq('tick sign grouped', fin_tick_sign(p ORDER BY i), -1.0::DOUBLE)
+FROM (VALUES (1, 5.0), (3, 5.5), (2, 6.0)) t(i, p);
+
+SELECT
+  assert_near('corwin schultz spread', fin_corwin_schultz_spread(high, low, close ORDER BY i), 0.0026850975823007584, 1e-12),
+  assert_near('corwin schultz first ten bars', fin_corwin_schultz_spread(high, low, close ORDER BY i) FILTER (WHERE i < 10), 0.004216530466469519, 1e-12),
+  assert_eq('corwin schultz one bar', fin_corwin_schultz_spread(high, low, close ORDER BY i) FILTER (WHERE i = 1), NULL),
+  assert_eq('corwin schultz inverted bar', fin_corwin_schultz_spread(low, high, close ORDER BY i), NULL),
+  assert_eq('corwin schultz NaN price', fin_corwin_schultz_spread(high, low, if(i = 5, 'nan'::DOUBLE, close) ORDER BY i), NULL),
+  assert_near('corwin schultz skips NULL rows', fin_corwin_schultz_spread(high, if(i < 10, low, NULL), close ORDER BY i), 0.004216530466469519, 1e-12),
+  assert_eq('order flow imbalance non-finite size', fin_order_flow_imbalance(low, if(i = 5, 'inf'::DOUBLE, volume), high, volume ORDER BY i), NULL)
+FROM gold_vbars;
+
+WITH series AS (
+  SELECT i, fin_corwin_schultz_spread(high, low, close) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS v FROM gold_vbars
+)
+SELECT
+  assert_eq('corwin schultz warm-up', max(v) FILTER (WHERE i = 0), NULL),
+  assert_near('corwin schultz row 9', max(v) FILTER (WHERE i = 9), 0.004216530466469519, 1e-12)
+FROM series;
+
+SELECT
+  assert_near('slippage of a buy', fin_slippage_bps(1, 100.05, 100.0), 5.0, 1e-9),
+  assert_near('slippage of a sell', fin_slippage_bps(-1, 100.05, 100.0), -5.0, 1e-9),
+  assert_eq('slippage unclassified side', fin_slippage_bps(0, 100.05, 100.0), NULL),
+  assert_eq('slippage without benchmark', fin_slippage_bps(1, 100.05, 0.0), NULL),
+  assert_eq('slippage NULL price', fin_slippage_bps(1, NULL, 100.0), NULL),
+  assert_near('effective spread', fin_effective_spread_bps(-1, 99.97, 100.0), 6.0, 1e-9),
+  assert_eq('effective spread non-finite', fin_effective_spread_bps(1, 'inf'::DOUBLE, 100.0), NULL),
+  assert_near('realized spread', fin_realized_spread_bps(1, 100.05, 100.0, 100.02), 6.0, 1e-9),
+  assert_near('price impact', fin_price_impact_bps(1, 100.0, 100.02), 4.0, 1e-9),
+  assert_eq('price impact invalid side', fin_price_impact_bps(2, 100.0, 100.02), NULL),
+  assert_eq('effective spread NULL price', fin_effective_spread_bps(1, NULL, 100.0), NULL),
+  assert_eq('realized spread NULL later mid', fin_realized_spread_bps(1, 100.05, 100.0, NULL), NULL),
+  assert_eq('price impact NULL side', fin_price_impact_bps(NULL, 100.0, 100.02), NULL),
+  assert_eq('realized spread infinite mid', fin_realized_spread_bps(1, 100.05, 'inf'::DOUBLE, 100.02), NULL),
+  assert_eq('realized spread invalid mid', fin_realized_spread_bps(1, 100.05, -1.0, 100.02), NULL);
+
+SELECT
+  assert_near('book sweep average', (fin_book_sweep([10.0, 11.0, 12.0], [2, 3, 5], 6)).avg_price, (2 * 10 + 3 * 11 + 12) / 6.0, 1e-12),
+  assert_eq('book sweep last level', (fin_book_sweep([10.0, 11.0, 12.0], [2, 3, 5], 5)).last_price, 11.0::DOUBLE),
+  assert_eq('book sweep thin book', (fin_book_sweep([10.0, 11.0], [2, 3], 100)).filled, 5.0::DOUBLE),
+  assert_eq('book sweep equal prices are exact', (fin_book_sweep([0.1, 0.1, 0.1], [0.1, 0.2, 0.3], 0.55)), {'avg_price': 0.1::DOUBLE, 'last_price': 0.1::DOUBLE, 'filled': 0.55::DOUBLE}),
+  assert_eq('book sweep skips empty levels', (fin_book_sweep([9.0, 10.0], [0, 3], 1)).avg_price, 10.0::DOUBLE),
+  assert_eq('book sweep empty book', fin_book_sweep([], [], 1), NULL),
+  assert_eq('book sweep lengths differ', fin_book_sweep([1.0], [1, 2], 1), NULL),
+  assert_eq('book sweep NULL level', fin_book_sweep([1.0, NULL], [1, 2], 1), NULL),
+  assert_eq('book sweep negative size', fin_book_sweep([1.0], [-1], 1), NULL),
+  assert_eq('book sweep zero quantity', fin_book_sweep([1.0], [1], 0), NULL);
+
+SELECT assert_eq('book sweep per row', list((fin_book_sweep(p, s, q)).filled ORDER BY q), [1.0, 2.0, 3.0, 3.0])
+FROM (SELECT [1.0, 2.0] AS p, [1.0, 2.0] AS s, i::DOUBLE AS q FROM range(1, 5) t(i));
+
+WITH profiles(k, profile) AS (
+  SELECT k, list_transform(v, lambda x, i: {'price_low': i - 1, 'price_high': i, 'volume': x})
+  FROM (VALUES (1, [1, 5, 10, 6, 2]), (2, [4, 1, 4]), (3, [3, 3, 3]), (4, [0, 0]), (5, []), (6, [1, NULL]), (7, [1, 4, 10, 4, 1])) t(k, v)
+), areas AS (SELECT k, fin_value_area(profile) AS a, fin_value_area(profile, 1.0) AS full_area FROM profiles)
+SELECT
+  assert_eq('value area expands to the larger side', max(a) FILTER (WHERE k = 1), {'poc': 2.5::DOUBLE, 'low': 1.0::DOUBLE, 'high': 4.0::DOUBLE, 'share': 0.875::DOUBLE}),
+  assert_eq('value area ties take the lower bin', max(a.poc) FILTER (WHERE k = 2), 0.5::DOUBLE),
+  assert_eq('value area ties prefer the middle bin', max(a.poc) FILTER (WHERE k = 3), 1.5::DOUBLE),
+  assert_eq('value area without volume', max(a) FILTER (WHERE k = 4), NULL),
+  assert_eq('value area empty profile', max(a) FILTER (WHERE k = 5), NULL),
+  assert_eq('value area NULL volume', max(a) FILTER (WHERE k = 6), NULL),
+  assert_eq('value area equal neighbours are both added', max(a.high - a.low) FILTER (WHERE k = 7), 3.0::DOUBLE),
+  assert_eq('value area whole profile', max(full_area.high) FILTER (WHERE k = 1), 5.0::DOUBLE),
+  assert_eq('value area share outside its range', (SELECT list(fin_value_area([{'price_low': 1.0, 'price_high': 2.0, 'volume': 3.0}], share).poc ORDER BY i)
+    FROM (VALUES (1, 0.0), (2, 0.5), (3, 1.5), (4, 'nan'::DOUBLE)) t(i, share)), [NULL, 1.5, NULL, NULL])
+FROM areas;
+
 -- Trend and signal indicators: references are pandas and TA-Lib building blocks
 -- (rolling sums and extremes, ATR, EMA) on gold_vbars.
 WITH series AS (
@@ -3228,6 +3440,8 @@ gaps AS (FROM bars UNION ALL SELECT i + 0.5, open, high, low, NULL, volume FROM 
 broken AS (SELECT * REPLACE (if(i = 58, 'nan'::DOUBLE, close) AS close) FROM bars),
 infinite AS (SELECT * REPLACE (if(i = 58, 'inf'::DOUBLE, close) AS close) FROM bars)
 SELECT
+  assert_eq('fin_supertrend skips NULL rows', (SELECT fin_supertrend(high, low, close, 5 ORDER BY i) FROM gaps), (SELECT fin_supertrend(high, low, close, 5 ORDER BY i) FROM bars)),
+  assert_eq('fin_ichimoku skips NULL rows', (SELECT fin_ichimoku(high, if(close IS NULL, NULL, low), 5, 10, 20 ORDER BY i) FROM gaps), (SELECT fin_ichimoku(high, low, 5, 10, 20 ORDER BY i) FROM bars)),
   assert_eq('fin_cmf skips NULL rows', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM gaps), (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM bars)),
   assert_eq('fin_cmf NaN price', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM broken), NULL),
   assert_eq('fin_cmf infinite price', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM infinite), NULL),
@@ -3367,7 +3581,10 @@ SELECT sym,
   fin_choppiness(high, low, close ORDER BY i) AS g28,
   fin_tsi(close ORDER BY i) AS g29,
   fin_heikin_ashi(low, high, low, close ORDER BY i) AS g30,
-  fin_cross(close, low + 1 ORDER BY i) AS g31
+  fin_cross(close, low + 1 ORDER BY i) AS g31,
+  fin_order_flow_imbalance(low, volume, high, volume ORDER BY i) AS g33,
+  fin_tick_sign(close ORDER BY i) AS g34,
+  fin_corwin_schultz_spread(high, low, close ORDER BY i) AS g35
 FROM volume_determinism GROUP BY sym;
 
 CREATE OR REPLACE TEMP MACRO volume_windowed() AS TABLE
@@ -3399,7 +3616,10 @@ SELECT sym, i,
   fin_tsi(close, 10, 5, 4) OVER run AS w29, fin_tsi(close, 10, 5, 4) OVER slide AS s29,
   fin_heikin_ashi(low, high, low, close) OVER run AS w30, fin_heikin_ashi(low, high, low, close) OVER slide AS s30,
   fin_cross(close, low + 1) OVER run AS w31, fin_cross(close, low + 1) OVER slide AS s31,
-  fin_ohlcv(close, volume, i) OVER run AS w32, fin_ohlcv(close, volume, i) OVER slide AS s32
+  fin_ohlcv(close, volume, i) OVER run AS w32, fin_ohlcv(close, volume, i) OVER slide AS s32,
+  fin_order_flow_imbalance(low, volume, high, volume) OVER run AS w33, fin_order_flow_imbalance(low, volume, high, volume) OVER slide AS s33,
+  fin_tick_sign(close) OVER run AS w34, fin_tick_sign(close) OVER slide AS s34,
+  fin_corwin_schultz_spread(high, low, close) OVER run AS w35, fin_corwin_schultz_spread(high, low, close) OVER slide AS s35
 FROM volume_determinism
 WINDOW run AS (PARTITION BY sym ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW),
   slide AS (PARTITION BY sym ORDER BY i ROWS BETWEEN 40 PRECEDING AND CURRENT ROW);
@@ -3426,7 +3646,8 @@ SELECT
      JOIN volume_windowed_1 w ON w.sym = g.sym AND w.i = l.i
      WHERE g.g9 IS DISTINCT FROM w.w9 OR g.g11 IS DISTINCT FROM w.w11 OR g.g15 IS DISTINCT FROM w.w15
        OR g.g16 IS DISTINCT FROM w.w16 OR g.g24 IS DISTINCT FROM w.w24 OR g.g27 IS DISTINCT FROM w.w27
-       OR g.g30 IS DISTINCT FROM w.w30 OR g.g31 IS DISTINCT FROM w.w31), 0::BIGINT);
+       OR g.g30 IS DISTINCT FROM w.w30 OR g.g31 IS DISTINCT FROM w.w31
+       OR g.g33 IS DISTINCT FROM w.w33 OR g.g34 IS DISTINCT FROM w.w34 OR g.g35 IS DISTINCT FROM w.w35), 0::BIGINT);
 
 SELECT
   assert_near('ewma variance optional args', fin_ewma_variance(r, 0.94, 252.0), 0.040298154624000014, 1e-12),

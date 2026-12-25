@@ -145,6 +145,8 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 	            BSMImpliedVolFunction);
 	AddOverload(iv, {OptionSpecType(), number}, number, BSMImpliedVolFunction);
 	FinanceRegisterFunction(loader, std::move(iv));
+	AddScalar(loader, "fin_bsm_strike_from_delta", {varchar, number, number, number, number, number, number}, number,
+	          BSMStrikeFromDeltaFunction);
 	RegisterOptionFunction(loader, "fin_bsm_prob_itm", BSMProbITMFunction);
 	RegisterOptionFunction(loader, "fin_bsm_prob_touch", BSMProbTouchFunction);
 	RegisterOptionFunction(loader, "fin_bsm_elasticity", BSMElasticityFunction);
@@ -218,6 +220,21 @@ void RegisterFinanceScalars(ExtensionLoader &loader) {
 		add_market("fin_microprice", 4, MarketScalarFunction<MicropriceOp, 4>);
 		add_market("fin_order_imbalance", 2, MarketScalarFunction<ImbalanceOp, 2>);
 		add_market("fin_queue_imbalance", 2, MarketScalarFunction<ImbalanceOp, 2>);
+		add_market("fin_slippage_bps", 3, MarketScalarFunction<SlippageBpsOp, 3>);
+		add_market("fin_effective_spread_bps", 3, MarketScalarFunction<EffectiveSpreadBpsOp, 3>);
+		add_market("fin_realized_spread_bps", 4, MarketScalarFunction<RealizedSpreadBpsOp, 4>);
+		add_market("fin_price_impact_bps", 3, MarketScalarFunction<PriceImpactBpsOp, 3>);
+		AddScalar(loader, "fin_book_sweep", {numbers, numbers, number},
+		          FinanceStructType({{"avg_price", LogicalTypeId::DOUBLE},
+		                             {"last_price", LogicalTypeId::DOUBLE},
+		                             {"filled", LogicalTypeId::DOUBLE}}),
+		          BookSweepFunction);
+		AddScalar(loader, "fin_value_area", {VolumeProfileType(), number},
+		          FinanceStructType({{"poc", LogicalTypeId::DOUBLE},
+		                             {"low", LogicalTypeId::DOUBLE},
+		                             {"high", LogicalTypeId::DOUBLE},
+		                             {"share", LogicalTypeId::DOUBLE}}),
+		          ValueAreaFunction);
 		// The previous price may be NULL (tick test unavailable).
 		ScalarFunction trade_sign(FinanceFunctionName("fin_trade_sign"), {number, number, number, number, varchar}, number,
 		                          TradeSignFunction);
