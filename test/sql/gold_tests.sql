@@ -3111,6 +3111,39 @@ SELECT
   assert_eq('fin_ichimoku non-finite price in the lookback', fin_ichimoku(if(i = 1, 'inf'::DOUBLE, a), a, 1, 2, 3 ORDER BY i), NULL)
 FROM (VALUES (1, 1.0, 2.0), (2, 1.5, 2.0), (3, 3.0, 2.0)) t(i, a, b);
 
+-- Rows with a NULL input are skipped; a NaN or infinite input makes the result NULL.
+WITH bars AS (SELECT i, open, high, low, close, volume FROM gold_vbars),
+gaps AS (FROM bars UNION ALL SELECT i + 0.5, open, high, low, NULL, volume FROM bars WHERE i % 7 = 3),
+broken AS (SELECT * REPLACE (if(i = 58, 'nan'::DOUBLE, close) AS close) FROM bars),
+infinite AS (SELECT * REPLACE (if(i = 58, 'inf'::DOUBLE, close) AS close) FROM bars)
+SELECT
+  assert_eq('fin_cmf skips NULL rows', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM gaps), (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM bars)),
+  assert_eq('fin_cmf NaN price', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_cmf infinite price', (SELECT fin_cmf(high, low, close, volume, 5 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_vortex skips NULL rows', (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM gaps), (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM bars)),
+  assert_eq('fin_vortex NaN price', (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_vortex infinite price', (SELECT fin_vortex(high, low, close, 5 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_choppiness skips NULL rows', (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM gaps), (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM bars)),
+  assert_eq('fin_choppiness NaN price', (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_choppiness infinite price', (SELECT fin_choppiness(high, low, close, 5 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_tsi skips NULL rows', (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM gaps), (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM bars)),
+  assert_eq('fin_tsi NaN price', (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_tsi infinite price', (SELECT fin_tsi(close, 10, 5, 4 ORDER BY i) FROM infinite), NULL),
+  assert_eq('fin_heikin_ashi skips NULL rows', (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM gaps), (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM bars)),
+  assert_eq('fin_heikin_ashi NaN price', (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM broken), NULL),
+  assert_eq('fin_heikin_ashi infinite price', (SELECT fin_heikin_ashi(open, high, low, close ORDER BY i) FROM infinite), NULL);
+
+-- A framed rollup equals the grouped rollup of the same rows.
+WITH bars AS (
+  SELECT i, fin_ohlcv_rollup(open, high, low, close, volume, i) OVER (ORDER BY i ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS framed
+  FROM gold_vbars
+)
+SELECT assert_true('fin_ohlcv_rollup rolling equals grouped', count(*) = 60 AND bool_and(b.framed IS NOT DISTINCT FROM g.grouped))
+FROM bars b JOIN (
+  SELECT e.i, fin_ohlcv_rollup(r.open, r.high, r.low, r.close, r.volume, r.i) AS grouped
+  FROM gold_vbars e JOIN gold_vbars r ON r.i BETWEEN e.i - 4 AND e.i GROUP BY e.i
+) g USING (i);
+
 SELECT
   assert_near('pivot classic pivot', p.pp, 102.5, 1e-12), assert_near('pivot classic r1', p.r1, 106.0, 1e-12),
   assert_near('pivot classic r2', p.r2, 108.5, 1e-12), assert_near('pivot classic r3', p.r3, 112.0, 1e-12),
