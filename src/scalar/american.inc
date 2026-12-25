@@ -75,32 +75,44 @@ public:
 		return x_max * std::exp(-std::sqrt(std::max(values[0], 0.0)));
 	}
 
-	//! Early-exercise premium of a put with strike 1 and its first two spot derivatives, for spot above the boundary.
-	void Premium(double spot, double &premium, double &delta, double &gamma) const {
+	//! Early-exercise premium of a put with strike 1, for spot above the boundary.
+	double Premium(double spot) const {
 		static const GaussLegendreRule<PRICE_NODES> rule;
-		premium = delta = gamma = 0.0;
 		const double log_spot = std::log(spot);
-		const double root_ttm = std::sqrt(ttm);
+		double premium = 0.0;
 		for (idx_t i = 0; i < PRICE_NODES; i++) {
 			// u = ttm sin^2(theta) makes both sqrt(u) and sqrt(ttm - u) smooth in theta.
 			const double theta = HALF_PI * rule.nodes[i];
 			const double s = std::sin(theta);
 			const double c = std::cos(theta);
-			const double time = ttm * c * c;
-			const double st = vol * root_ttm * c;
-			const double log_ratio = log_spot - LogBoundary(s);
-			const double dm = (log_ratio + (rate - q) * time) / st - 0.5 * st;
-			const double dp = dm + st;
+			const PremiumTerms t(*this, log_spot, s, c);
 			const double weight = HALF_PI * rule.weights[i] * 2.0 * ttm * s * c;
-			const double df_r = std::exp(-rate * time);
-			const double df_q = std::exp(-q * time);
-			const double cdf_p = NormCDF(-dp);
-			const double pdf_p = NormPDF(dp);
-			const double pdf_m = NormPDF(dm);
-			premium += weight * (rate * df_r * NormCDF(-dm) - q * spot * df_q * cdf_p);
-			delta += weight * (-rate * df_r * pdf_m / (spot * st) - q * df_q * (cdf_p - pdf_p / st));
-			gamma += weight * (rate * df_r * pdf_m * (dm / st + 1.0) / (spot * spot * st) +
-			                   q * df_q * pdf_p * (1.0 - dp / st) / (spot * st));
+			premium += weight * (rate * t.df_r * NormCDF(-t.dm) - q * spot * t.df_q * NormCDF(-t.dp));
+		}
+		return premium;
+	}
+
+	//! First two spot derivatives of Premium.
+	void PremiumDerivatives(double spot, double &delta, double &gamma) const {
+		static const GaussLegendreRule<GREEK_NODES> rule;
+		delta = gamma = 0.0;
+		const double log_spot = std::log(spot);
+		// Close to the boundary the integrand changes fast where c is about `width`; c = sin(width * sinh(v)) resolves it.
+		const double width =
+		    std::min(std::max((log_spot - LogBoundary(1.0)) / (vol * std::sqrt(ttm)), 1e-8), 1.0);
+		const double v_max = std::asinh(HALF_PI / width);
+		for (idx_t i = 0; i < GREEK_NODES; i++) {
+			const double v = v_max * rule.nodes[i];
+			const double phi = width * std::sinh(v);
+			const double s = std::cos(phi);
+			const double c = std::sin(phi);
+			const PremiumTerms t(*this, log_spot, s, c);
+			const double weight = v_max * rule.weights[i] * width * std::cosh(v) * 2.0 * ttm * s * c;
+			const double pdf_p = NormPDF(t.dp);
+			const double pdf_m = NormPDF(t.dm);
+			delta += weight * (-rate * t.df_r * pdf_m / (spot * t.st) - q * t.df_q * (NormCDF(-t.dp) - pdf_p / t.st));
+			gamma += weight * (rate * t.df_r * pdf_m * (t.dm / t.st + 1.0) / (spot * spot * t.st) +
+			                   q * t.df_q * pdf_p * (1.0 - t.dp / t.st) / (spot * t.st));
 		}
 	}
 
@@ -108,9 +120,28 @@ private:
 	static constexpr idx_t DEGREE = 10;
 	static constexpr idx_t SOLVE_NODES = 12;
 	static constexpr idx_t PRICE_NODES = 24;
+	static constexpr idx_t GREEK_NODES = 64;
 	static constexpr idx_t MAX_ITERATIONS = 24;
 	static constexpr double TOLERANCE = 1e-5;
 	static constexpr double HALF_PI = 0.5 * FIN_PI;
+
+	//! Black-Scholes terms between today and the boundary at time to expiry ttm * s^2, where c^2 + s^2 = 1.
+	struct PremiumTerms {
+		PremiumTerms(const AmericanBoundary &b, double log_spot, double s, double c) {
+			const double time = b.ttm * c * c;
+			st = b.vol * std::sqrt(b.ttm) * c;
+			dm = (log_spot - b.LogBoundary(s) + (b.rate - b.q) * time) / st - 0.5 * st;
+			dp = dm + st;
+			df_r = std::exp(-b.rate * time);
+			df_q = std::exp(-b.q * time);
+		}
+
+		double st;
+		double dm;
+		double dp;
+		double df_r;
+		double df_q;
+	};
 
 	//! ln B at time to expiry ttm * x^2.
 	double LogBoundary(double x) const {
@@ -306,8 +337,8 @@ struct AmericanValue {
 //! American option pricer that reuses the exercise boundary while ttm, rate, vol and dividend yield stay the same.
 class AmericanPricer {
 public:
-	//! False for invalid inputs.
-	bool Value(const OptionRow &o, AmericanValue &out, idx_t slot = 0) {
+	//! False for invalid inputs. Without `derivatives`, delta and gamma are left out.
+	bool Value(const OptionRow &o, AmericanValue &out, idx_t slot = 0, bool derivatives = true) {
 		auto &boundary = boundaries[slot];
 		if (!ValidBSMInputs(o)) {
 			return false;
@@ -327,7 +358,7 @@ public:
 		}
 		boundary.Prepare(o.ttm, o.call ? o.dividend_yield : o.rate, o.vol, o.call ? o.rate : o.dividend_yield);
 		if (boundary.GetRegime() == AmericanBoundary::Regime::TREE) {
-			return TreeValue(o, out);
+			return TreeValue(o, out, derivatives);
 		}
 		out.price = out.european;
 		out.delta = BSMDeltaFromKernel(o.call, k);
@@ -345,16 +376,13 @@ public:
 			out.gamma = 0.0;
 			return true;
 		}
-		double premium, slope, curvature;
-		boundary.Premium(ratio, premium, slope, curvature);
-		if (o.call) {
-			out.price += o.spot * premium;
-			out.delta += premium - ratio * slope;
-			out.gamma += curvature * ratio * ratio / o.spot;
-		} else {
-			out.price += o.strike * premium;
-			out.delta += slope;
-			out.gamma += curvature / o.strike;
+		const double premium = boundary.Premium(ratio);
+		out.price += (o.call ? o.spot : o.strike) * premium;
+		if (derivatives) {
+			double slope, curvature;
+			boundary.PremiumDerivatives(ratio, slope, curvature);
+			out.delta += o.call ? premium - ratio * slope : slope;
+			out.gamma += o.call ? curvature * ratio * ratio / o.spot : curvature / o.strike;
 		}
 		out.price = std::max(out.price, std::max(out.european, intrinsic));
 		return IsFinite(out.price);
@@ -362,7 +390,7 @@ public:
 
 	double Price(const OptionRow &o, idx_t slot = 0) {
 		AmericanValue value;
-		return Value(o, value, slot) ? value.price : FIN_NAN;
+		return Value(o, value, slot, false) ? value.price : FIN_NAN;
 	}
 
 	//! Fills {delta, gamma, vega, theta, rho} with the conventions of fin_bsm_greeks.
@@ -382,10 +410,12 @@ public:
 			return (Price(up, slot) - Price(down, slot + 1)) / (2.0 * step);
 		};
 		double vega = std::max(difference(&OptionRow::vol, 0.005 * o.vol, 1), 0.0);
-		double rho = difference(&OptionRow::rate, 5e-4, 3);
-		// Before exercise the price solves the Black-Scholes equation, which gives theta from delta and gamma.
+		double rho = difference(&OptionRow::rate, 1e-4, 3);
+		// Before exercise the price solves the Black-Scholes equation, which gives theta from delta and gamma. More
+		// time never makes an American option worth less, so theta is not positive.
 		double theta = o.rate * value.price - (o.rate - o.dividend_yield) * o.spot * value.delta -
 		               0.5 * o.vol * o.vol * o.spot * o.spot * value.gamma;
+		theta = std::min(theta, 0.0);
 		greeks = {value.delta, value.gamma, vega, theta, rho};
 		return true;
 	}
@@ -456,22 +486,29 @@ private:
 	//! Two exercise boundaries: average two trees whose step counts differ by one, which cancels most of the
 	//! oscillation of the binomial price.
 	double TreePrice(const OptionRow &o) {
-		return 0.5 * (BinomialPrice(o, TREE_STEPS, ExerciseStyle::AMERICAN, BinomialTree::CRR, buffer) +
-		              BinomialPrice(o, TREE_STEPS + 1, ExerciseStyle::AMERICAN, BinomialTree::CRR, buffer));
+		// CRR has no valid probability once the drift of a step outgrows its volatility; the JR tree always has one.
+		const bool steep = std::fabs(o.rate - o.dividend_yield) * std::sqrt(o.ttm / double(TREE_STEPS)) > 0.5 * o.vol;
+		const auto tree = steep ? BinomialTree::JR : BinomialTree::CRR;
+		return 0.5 * (BinomialPrice(o, TREE_STEPS, ExerciseStyle::AMERICAN, tree, buffer) +
+		              BinomialPrice(o, TREE_STEPS + 1, ExerciseStyle::AMERICAN, tree, buffer));
 	}
 
-	bool TreeValue(const OptionRow &o, AmericanValue &out) {
+	bool TreeValue(const OptionRow &o, AmericanValue &out, bool derivatives) {
 		out.price = TreePrice(o);
-		OptionRow up = o;
-		OptionRow down = o;
-		const double step = 0.01 * o.spot;
-		up.spot += step;
-		down.spot -= step;
-		const double up_price = TreePrice(up);
-		const double down_price = TreePrice(down);
-		out.delta = (up_price - down_price) / (2.0 * step);
-		out.gamma = (up_price - 2.0 * out.price + down_price) / (step * step);
-		if (out.price <= OptionPayoff(o.call, o.spot, o.strike)) {
+		if (derivatives) {
+			OptionRow up = o;
+			OptionRow down = o;
+			const double step = std::min(0.01, 0.5 * o.vol * std::sqrt(o.ttm)) * o.spot;
+			up.spot += step;
+			down.spot -= step;
+			const double up_price = TreePrice(up);
+			const double down_price = TreePrice(down);
+			out.delta = (up_price - down_price) / (2.0 * step);
+			out.gamma = (up_price - 2.0 * out.price + down_price) / (step * step);
+		}
+		const double intrinsic = OptionPayoff(o.call, o.spot, o.strike);
+		if (out.price <= intrinsic * (1.0 + 1e-12)) {
+			out.price = intrinsic;
 			out.exercise_now = true;
 			out.delta = o.call ? 1.0 : -1.0;
 			out.gamma = 0.0;

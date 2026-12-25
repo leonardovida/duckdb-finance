@@ -404,6 +404,20 @@ SELECT
   assert_eq('american iv at intrinsic', fin_american_implied_vol('put', 10.0, 90, 100, 1, .05), 0.0),
   assert_eq('american iv above cap', fin_american_implied_vol('put', 100.0, 90, 100, 1, .05), NULL),
   assert_eq('american iv expired', fin_american_implied_vol('put', 11.0, 90, 100, 0, .05), NULL);
+-- Just above the exercise boundary (81.03 here) gamma stays finite and theta tends to 0; theta matches a maturity bump.
+SELECT
+  assert_near('american gamma near boundary', g.gamma, .038034, 1e-5),
+  assert_near('american theta near boundary', g.theta, -.037883, 1e-5),
+  assert_near('american theta maturity bump', g.theta,
+    (fin_american_price('put', 81.1, 100, .999, .05, .2) - fin_american_price('put', 81.1, 100, 1.001, .05, .2)) / .002, 1e-4)
+FROM (SELECT fin_american_greeks('put', 81.1, 100, 1, .05, .2) AS g);
+SELECT assert_true('american theta sign and gamma sign', bool_and(g.theta <= 0 AND g.gamma >= 0))
+FROM (SELECT fin_american_greeks(k, 60 + i / 10.0, 100, 1, .05, .2, .04) AS g FROM range(1000) t(i), (VALUES ('put'), ('call')) a(k));
+-- Two exercise boundaries at a volatility too low for a CRR tree.
+SELECT
+  assert_near('american two boundaries low vol', fin_american_price('put', 90, 100, 1, -.01, .001, -.05), 10, 1e-9),
+  assert_true('american two boundaries all vols', bool_and(p >= 10 AND p < 101.1))
+FROM (SELECT fin_american_price('put', 90, 100, 1, -.01, v, -.05) AS p FROM unnest([1e-4, .001, .01, .1, 1]) t(v));
 -- Shared boundaries do not leak between rows with different parameters.
 SELECT assert_true('american mixed chunk', bool_and(price = single))
 FROM (
