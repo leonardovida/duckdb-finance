@@ -164,6 +164,8 @@ the result.
    windowed parts instead:
    `fin_cagr(r) OVER w / nullif(abs(fin_max_drawdown(r) OVER w), 0)`.
    The conventions in the function reference list the macros that do run.
+   Grouped calls to a macro reject `FILTER`, `DISTINCT` and `ORDER BY`; filter
+   inside the argument instead: `fin_win_rate(CASE WHEN r <> 0 THEN r END)`.
 8. **Struct results.** Functions such as `fin_bsm_greeks`, `fin_macd`, and
    `fin_bbands` return a `STRUCT`. Read a field with
    `(fin_bsm_greeks(spec)).delta`, or expand with `SELECT unnest(...)`.

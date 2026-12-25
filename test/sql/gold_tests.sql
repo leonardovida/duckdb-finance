@@ -1301,7 +1301,7 @@ SELECT
   assert_near('ztest known sigma stat', (fin_ztest_mean(x, 0.1, 0.8)).stat, 0.058103649502982135, 1e-12),
   assert_near('ztest known sigma pvalue', (fin_ztest_mean(x, 0.1, 0.8)).pvalue, 0.9536660674235217, 1e-12),
   assert_near('ks stat', (fin_ks_test(x, y)).stat, 0.140625, 1e-15),
-  assert_near('ks asymptotic pvalue', (fin_ks_test(x, y)).pvalue, 0.5197741925453158, 1e-12),
+  assert_near('ks exact pvalue', (fin_ks_test(x, y)).pvalue, 0.5550743827707426, 1e-12),
   assert_near('mann whitney u', (fin_mann_whitney_u(x, y)).stat, 2179.5, 1e-9),
   assert_near('mann whitney pvalue', (fin_mann_whitney_u(x, y)).pvalue, 0.53243413305854, 1e-12),
   assert_near('anova f', (fin_anova_oneway(x, g)).f_stat, 0.04221959435491558, 1e-12),
@@ -6105,3 +6105,56 @@ FROM (VALUES (1e308, 0.1), (-1e308, 0.1), (0.0, 0.1)) t(r, b);
 SELECT assert_near('payoff ratio near the double limit', fin_payoff_ratio(r) / 2e153, 1.0, 1e-12)
 FROM (VALUES (1e308), (-1e155), (-1.0)) t(r);
 SELECT assert_eq('stable variance overflow of two values', fin_stable_var(r), NULL) FROM (VALUES (1.7e308), (-1.7e308)) t(r);
+
+-- A price that returns to its peak ends the drawdown, whatever the rounding of the returns.
+SELECT
+  assert_eq('drawdown recovery is exact', fin_drawdown(r ORDER BY i), 0.0),
+  assert_eq('drawdown recovery ends the run', fin_drawdown_duration(r ORDER BY i), 1::BIGINT),
+  assert_near('drawdown recovery keeps the maximum', fin_max_drawdown(r ORDER BY i), -0.03, 1e-15),
+  assert_near('drawdown at risk after a recovery', fin_drawdown_at_risk(r, 0.5 ORDER BY i), 0.0, 1e-15)
+FROM (VALUES (1, 97.0::DOUBLE / 100 - 1), (2, 100.0::DOUBLE / 97 - 1), (3, 0.0), (4, 0.0), (5, 0.0)) t(i, r);
+
+-- Exact Kolmogorov-Smirnov p-values (scipy ks_2samp(method='exact')).
+SELECT assert_near('ks two per sample', (fin_ks_test(x, y)).pvalue, 1.0 / 3, 1e-15)
+FROM (VALUES (1.0, 3.0), (2.0, 4.0)) t(x, y);
+SELECT assert_eq('ks one per sample', (fin_ks_test(x, y)).pvalue, 1.0::DOUBLE) FROM (VALUES (1.0, 3.0)) t(x, y);
+SELECT assert_near('ks deep tail', (fin_ks_test(i, CASE WHEN i < 150 THEN i + 1000 END)).pvalue / 7.291851748795013e-103, 1.0, 1e-12)
+FROM range(200) t(i);
+SELECT assert_true('ks large samples use the limit', (fin_ks_test(i, i + 0.5)).pvalue > 0.999) FROM range(2000) t(i);
+
+-- Student t with very many degrees of freedom is the normal distribution.
+SELECT
+  assert_near('t cdf huge df lower tail', fin_student_t_cdf(-8, 1e20) / fin_norm_cdf(-8), 1.0, 1e-12),
+  assert_near('t cdf huge df upper tail', fin_student_t_cdf(8, 1e20), 1.0, 1e-15),
+  assert_near('t cdf huge df', fin_student_t_cdf(-2, 1e15), 0.02275013194817921, 1e-13),
+  assert_near('t inv huge df', fin_student_t_inv(0.025, 1e15), -1.959963984540054, 1e-12),
+  assert_near('t inv huge df tail', fin_student_t_inv(1e-5, 1e18), -4.264890793922825, 1e-11),
+  assert_near('t inv round trip', fin_student_t_cdf(fin_student_t_inv(0.01, 1e8), 1e8), 0.01, 1e-14),
+  assert_near('t cdf is continuous where the method changes',
+    fin_student_t_cdf(-3, 1.0000001e7) / fin_student_t_cdf(-3, 1e7), 1.0, 1e-8);
+
+-- Hedged books need more than coordinate descent.
+SELECT assert_near('risk parity hedged pair', fin_risk_parity_weights([[1.0, -0.999], [-0.999, 1.0]])[1], 0.5, 1e-8);
+SELECT assert_true('risk parity hedged budgets', abs(fin_risk_contribution(w, s)[1] - 0.7) < 1e-7 AND abs(list_sum(w) - 1) < 1e-12)
+FROM (SELECT s, fin_risk_parity_weights(s, [0.7, 0.3]) AS w FROM (SELECT [[1.0, -0.9999], [-0.9999, 1.0]] AS s));
+
+-- Independent returns: no volatility clustering to fit, so no absurd long-run volatility.
+SELECT assert_true('garch without clustering', coalesce(annualized_vol, 0.16) BETWEEN 0.1 AND 0.25)
+FROM fin_garch_fit('(SELECT i, 0.01 * sqrt(-2 * ln((hash(i + 6000) % 1000003 + 1) / 1000004.0)) * cos(6.283185307179586 * (hash(i + 506000) % 1000003) / 1000003.0) AS r FROM range(500) t(i))', 'r', 'i');
+
+-- A factor with ties gives the same report whatever the assets are called.
+CREATE OR REPLACE TEMP TABLE pf_tied_factor AS
+SELECT d, a, (a * 7 + d * 13) % 3 AS score, a * 0.001 AS r FROM range(20) x(d), range(1, 31) y(a);
+SELECT
+  assert_near('factor report ties ignore names', a.quantile_spread, b.quantile_spread, 1e-15),
+  assert_near('factor report rank ic with ties', a.rank_ic, (SELECT avg(ic) FROM (SELECT fin_rank_ic(score, r) AS ic FROM pf_tied_factor GROUP BY d)), 1e-12)
+FROM fin_factor_report('pf_tied_factor', 'd', 'a', 'score', 'r', 5) a,
+  fin_factor_report('(SELECT d, -a AS a, score, r FROM pf_tied_factor)', 'd', 'a', 'score', 'r', 5) b;
+SELECT assert_near('factor report constant factor', quantile_spread, 0.0, 1e-15)
+FROM fin_factor_report('(SELECT d, a, 1 AS score, r FROM pf_tied_factor)', 'd', 'a', 'score', 'r', 5);
+
+-- NULLs in portfolio tables are visible.
+SELECT assert_eq('portfolio return missing count', missing_count, 2::BIGINT), assert_near('portfolio return with gaps', portfolio_return, 0.005, 1e-15)
+FROM fin_portfolio_return_table('(FROM (VALUES (''A'', 0.5, 0.01), (''B'', 0.25, NULL), (''C'', NULL, 0.01), (''D'', 0.0, NULL)) t(asset, w, r))', 'asset', 'w', 'r');
+SELECT assert_near('optimizer table skips NULL dates', max(weight) FILTER (WHERE asset = 'A'), 0.5, 1e-9)
+FROM fin_portfolio_optimize_table('(FROM (VALUES (1, ''A'', 0.03), (2, ''A'', -0.01), (3, ''A'', 0.03), (4, ''A'', -0.01), (1, ''B'', 0.03), (2, ''B'', 0.03), (3, ''B'', -0.01), (4, ''B'', -0.01), (NULL, ''A'', 0.5)) t(d, a, r))', 'a', 'd', 'r', 'max_sharpe');

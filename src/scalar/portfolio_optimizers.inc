@@ -306,8 +306,41 @@ static bool PortfolioRiskParity(const vector<double> &cov, idx_t n, const vector
 		y[i] = 1.0 / std::sqrt(cov[i * n + i]);
 	}
 	vector<double> sy(n);
+	// Coordinate descent converges in a few sweeps for positively correlated assets and slowly for hedged books, where
+	// damped Newton steps on the same self-concordant objective take over.
+	constexpr int64_t DESCENT_SWEEPS = 50;
+	const double min_budget = *std::min_element(budgets.begin(), budgets.end());
+	vector<double> hessian, step;
 	for (int64_t iteration = 0; iteration < max_iter; iteration++) {
-		for (idx_t i = 0; i < n; i++) {
+		if (iteration >= DESCENT_SWEEPS) {
+			hessian = cov;
+			step.assign(n, 0.0);
+			for (idx_t i = 0; i < n; i++) {
+				double gradient = -budgets[i] / y[i];
+				for (idx_t j = 0; j < n; j++) {
+					gradient += cov[i * n + j] * y[j];
+				}
+				step[i] = -gradient;
+				hessian[i * n + i] += budgets[i] / (y[i] * y[i]);
+			}
+			const vector<double> descent = step;
+			if (!DenseSolve(hessian, step, 0.0)) {
+				return false;
+			}
+			double decrement = 0.0;
+			for (idx_t i = 0; i < n; i++) {
+				decrement += descent[i] * step[i];
+			}
+			decrement = std::sqrt(std::max(decrement, 0.0) / min_budget);
+			const double damping = decrement < 0.25 ? 1.0 : 1.0 / (1.0 + decrement);
+			for (idx_t i = 0; i < n; i++) {
+				y[i] += damping * step[i];
+				if (!(y[i] > 0.0) || !std::isfinite(y[i])) {
+					return false;
+				}
+			}
+		}
+		for (idx_t i = 0; i < n && iteration < DESCENT_SWEEPS; i++) {
 			double c = 0.0;
 			for (idx_t j = 0; j < n; j++) {
 				if (j != i) {
