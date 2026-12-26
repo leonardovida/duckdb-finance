@@ -47,25 +47,20 @@ It works on any branch.
 | Build | Builds the extension for Linux and macOS (arm64), Windows and WebAssembly with DuckDB extension-ci-tools. |
 | Test | Runs `make ci-duckdb` on the built Linux and macOS extensions with the released DuckDB CLI. |
 | Publish GitHub release | Creates the tag and the release with the built extensions and the community manifest. |
-| Update community catalog | Opens the pull request that updates `finance` in `duckdb/community-extensions`. |
 
 ## Repository Settings
 
-Two settings let the workflow do every step. Without them it still publishes a
-release that starts from a pull request or a tag.
-
-- **Settings > Actions > General > Allow GitHub Actions to create and approve
-  pull requests** lets **Run workflow** merge the version bump.
-- The Actions secret `COMMUNITY_EXTENSIONS_TOKEN`, a classic personal access
-  token with the `public_repo` scope, opens the community catalog pull request
-  from the `community-extensions` fork. Without it, the job summary shows the
-  manifest to submit by hand.
+**Settings > Actions > General > Allow GitHub Actions to create and approve pull
+requests** lets **Run workflow** merge the version bump. Without it, start a
+release from a pull request or a tag.
 
 ## Community Publication
 
-`finance` is available from DuckDB Community Extensions. Users get a new version
-after the DuckDB team merges the catalog pull request. The workflow changes only
-`version` and `repo.ref` in the catalog entry.
+`finance` is available from DuckDB Community Extensions. A release does not
+update the community catalog. When a version should reach community users, open a
+pull request in `duckdb/community-extensions` that changes only `version` and
+`repo.ref` (the release commit) in `extensions/finance/description.yml`. Users
+get the version after the DuckDB team merges it.
 
 The community install smoke workflow runs weekly and fails if the upstream
 catalog entry or install path stops working. It verifies:
