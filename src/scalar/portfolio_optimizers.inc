@@ -169,23 +169,6 @@ static bool PortfolioNonnegativeQP(const vector<double> &q, const vector<double>
 	return false;
 }
 
-static bool PortfolioNormalizeWeights(vector<double> &w) {
-	double sum = 0.0;
-	for (auto value : w) {
-		sum += value;
-	}
-	if (!(std::fabs(sum) > 0.0) || !std::isfinite(sum)) {
-		return false;
-	}
-	for (auto &value : w) {
-		value /= sum;
-		if (!std::isfinite(value)) {
-			return false;
-		}
-	}
-	return true;
-}
-
 //! Minimum-variance weights summing to one; long-only via the active-set QP.
 //! The weight kernels below are invariant to the scale of the covariance, but their pivot and multiplier
 //! tolerances are not: divide by the largest variance so intraday-sized covariances (1e-9 and below) solve
@@ -289,95 +272,6 @@ static bool PortfolioMaxSharpe(const vector<double> &mu, const vector<double> &r
 		value = std::max(0.0, value);
 	}
 	return PortfolioNormalizeWeights(w);
-}
-
-//! Long-only risk budgeting by cyclical coordinate descent on
-//! 0.5 y'Sy - sum b_i ln y_i (Griveau-Billion, Richard and Roncalli 2013).
-//! Converged when every risk-contribution share is within tol of its budget.
-static bool PortfolioRiskParity(const vector<double> &cov, idx_t n, const vector<double> &budgets, double tol,
-                                int64_t max_iter, vector<double> &w) {
-	for (idx_t i = 0; i < n; i++) {
-		if (!(cov[i * n + i] > 0.0)) {
-			return false;
-		}
-	}
-	vector<double> y(n);
-	for (idx_t i = 0; i < n; i++) {
-		y[i] = 1.0 / std::sqrt(cov[i * n + i]);
-	}
-	vector<double> sy(n);
-	// Coordinate descent converges in a few sweeps for positively correlated assets and slowly for hedged books, where
-	// damped Newton steps on the same self-concordant objective take over.
-	constexpr int64_t DESCENT_SWEEPS = 50;
-	const double min_budget = *std::min_element(budgets.begin(), budgets.end());
-	vector<double> hessian, step;
-	for (int64_t iteration = 0; iteration < max_iter; iteration++) {
-		if (iteration >= DESCENT_SWEEPS) {
-			hessian = cov;
-			step.assign(n, 0.0);
-			for (idx_t i = 0; i < n; i++) {
-				double gradient = -budgets[i] / y[i];
-				for (idx_t j = 0; j < n; j++) {
-					gradient += cov[i * n + j] * y[j];
-				}
-				step[i] = -gradient;
-				hessian[i * n + i] += budgets[i] / (y[i] * y[i]);
-			}
-			const vector<double> descent = step;
-			if (!DenseSolve(hessian, step, 0.0)) {
-				return false;
-			}
-			double decrement = 0.0;
-			for (idx_t i = 0; i < n; i++) {
-				decrement += descent[i] * step[i];
-			}
-			decrement = std::sqrt(std::max(decrement, 0.0) / min_budget);
-			const double damping = decrement < 0.25 ? 1.0 : 1.0 / (1.0 + decrement);
-			for (idx_t i = 0; i < n; i++) {
-				y[i] += damping * step[i];
-				if (!(y[i] > 0.0) || !std::isfinite(y[i])) {
-					return false;
-				}
-			}
-		}
-		for (idx_t i = 0; i < n && iteration < DESCENT_SWEEPS; i++) {
-			double c = 0.0;
-			for (idx_t j = 0; j < n; j++) {
-				if (j != i) {
-					c += cov[i * n + j] * y[j];
-				}
-			}
-			const double s = cov[i * n + i];
-			y[i] = (-c + std::sqrt(c * c + 4.0 * s * budgets[i])) / (2.0 * s);
-			if (!(y[i] > 0.0) || !std::isfinite(y[i])) {
-				return false;
-			}
-		}
-		w = y;
-		if (!PortfolioNormalizeWeights(w)) {
-			return false;
-		}
-		double variance = 0.0;
-		for (idx_t i = 0; i < n; i++) {
-			double sum = 0.0;
-			for (idx_t j = 0; j < n; j++) {
-				sum += cov[i * n + j] * w[j];
-			}
-			sy[i] = sum;
-			variance += w[i] * sum;
-		}
-		if (!(variance > 0.0)) {
-			return false;
-		}
-		double error = 0.0;
-		for (idx_t i = 0; i < n; i++) {
-			error = std::max(error, std::fabs(w[i] * sy[i] / variance - budgets[i]));
-		}
-		if (error <= tol) {
-			return true;
-		}
-	}
-	return false;
 }
 
 //! Black-Litterman posterior expected returns (He and Litterman 1999):

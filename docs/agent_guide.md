@@ -220,7 +220,7 @@ the result.
 | Performance attribution by segment | `fin_brinson` |
 | Active risk from weights | `fin_ex_ante_tracking_error`, `fin_ex_ante_beta` |
 | Covariance cleanup before optimizing | `fin_shrink_cov`, `fin_nearest_psd`, `fin_cov_to_corr`, `fin_corr_to_cov` |
-| Portfolio weights | `fin_min_variance_weights`, `fin_max_sharpe_weights`, `fin_risk_parity_weights`, `fin_inverse_vol_weights`, `fin_efficient_frontier` |
+| Portfolio weights | `fin_min_variance_weights`, `fin_max_sharpe_weights`, `fin_risk_parity_weights`, `fin_inverse_vol_weights`, `fin_efficient_frontier`; with bounds and targets, `fin_portfolio_optimize` and its settings struct `fin_optimizer_spec` |
 | Signal across assets on one date | `fin_cs_winsorize`, `fin_cs_zscore`, `fin_cs_rank`, `fin_cs_demean`; pass `(date, sector)` for sector-neutral scores |
 | Signal to weights to profit and loss | `fin_cs_weight`, `fin_backtest` |
 | Performance summary in one call | `fin_performance` |

@@ -1427,7 +1427,7 @@ SELECT fin_next_business_day(DATE '2026-12-24', 'NYSE', 1) AS next_day;
 SELECT fin_normalize_currency(' usd ') AS currency;
 
 -- fin_optimizer_spec
-SELECT fin_optimizer_spec('min_variance', weight_max := 0.6) AS spec;
+SELECT fin_optimizer_spec('min_variance', max_weight := 0.6) AS spec;
 
 -- fin_parse_compounding(compounding)
 SELECT fin_parse_compounding('Semi-Annually') AS compounding;
@@ -1539,9 +1539,11 @@ WITH chain AS (SELECT * FROM (VALUES ('call', 100.0, 95.0, 0.5, 0.05, 0.2), ('pu
 SELECT * FROM fin_option_chain('chain', 'kind', 'spot', 'strike', 'ttm', 'rate', 'vol');
 
 -- fin_portfolio_optimize(mu, cov_matrix, objective := 'min_variance', risk_free := 0, long_only := true, min_weight := NULL, max_weight := NULL, target_return := NULL, target_vol := NULL, risk_aversion := 1)
+-- fin_portfolio_optimize(mu, cov_matrix, spec)
 SELECT * FROM fin_portfolio_optimize([0.08, 0.12, 0.10], [[0.04, 0.006, 0.01], [0.006, 0.09, 0.02], [0.01, 0.02, 0.0625]], 'max_sharpe', 0.02, true, 0.0, 0.6);
 
 -- fin_portfolio_optimize_table(table_name, asset_col, date_col, return_col, objective := 'min_variance', risk_free := 0, long_only := true, min_weight := NULL, max_weight := NULL, target_return := NULL, target_vol := NULL, risk_aversion := 1)
+-- fin_portfolio_optimize_table(table_name, asset_col, date_col, return_col, spec)
 WITH returns AS (SELECT d, asset, 0.001 * asset + 0.01 * sin(d * asset) AS r FROM range(1, 4) a(asset), range(20) b(d))
 SELECT * FROM fin_portfolio_optimize_table('returns', 'asset', 'd', 'r', 'min_variance');
 

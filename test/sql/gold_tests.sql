@@ -4904,7 +4904,7 @@ SELECT
   assert_eq('validate rate spec frequency', fin_validate_rate_spec({'rate': 0.05, 'compounding': 'periodic', 'frequency': -3, 'day_count': 'ACT/360'}).reason, 'frequency must be a positive integer'),
   assert_eq('validate rate spec rate floor', fin_validate_rate_spec(fin_rate_spec(-1.5)).reason, 'rate must be greater than -1'),
   assert_eq('validate rate spec nonfinite', fin_validate_rate_spec(fin_rate_spec('NaN'::DOUBLE)).ok, false),
-  assert_eq('optimizer spec fixed types', typeof(fin_optimizer_spec('min_variance', target_return := 0.08)), 'STRUCT(objective VARCHAR, risk_free DOUBLE, long_only BOOLEAN, weight_min DOUBLE, weight_max DOUBLE, target_return DOUBLE, target_vol DOUBLE, risk_aversion DOUBLE)'),
+  assert_eq('optimizer spec fixed types', typeof(fin_optimizer_spec('min_variance', target_return := 0.08)), 'STRUCT(objective VARCHAR, risk_free DOUBLE, long_only BOOLEAN, min_weight DOUBLE, max_weight DOUBLE, target_return DOUBLE, target_vol DOUBLE, risk_aversion DOUBLE)'),
   assert_near('optimizer spec keeps decimal target', fin_optimizer_spec('target_return', target_return := 0.08).target_return, 0.08, 1e-15),
   assert_eq('risk spec annualization double', fin_risk_spec(252).annualization, 252.0::DOUBLE),
   assert_eq('bar spec threshold double', typeof(fin_bar_spec('volume', 1000).threshold), 'DOUBLE'),
@@ -6757,3 +6757,61 @@ SELECT
   assert_eq('adjust out of range', fin_adjust_pvalues([0.5, 1.5]), NULL),
   assert_eq('adjust null element', fin_adjust_pvalues([0.5, NULL]), NULL)
 FROM (SELECT [0.01, 0.04, 0.03, 0.005, 0.6] AS p);
+
+-- fin_optimizer_spec carries the settings of both portfolio optimizers.
+CREATE OR REPLACE TEMP MACRO spec_mu() AS [0.08, 0.12, 0.10, 0.06, 0.05];
+CREATE OR REPLACE TEMP MACRO spec_cov() AS
+  [[0.040, 0.006, 0.010, 0.002, 0.004], [0.006, 0.090, 0.012, 0.020, 0.003], [0.010, 0.012, 0.0625, 0.005, 0.015],
+   [0.002, 0.020, 0.005, 0.0225, 0.001], [0.004, 0.003, 0.015, 0.001, 0.0144]];
+SELECT assert_eq('optimizer spec equals listed settings: ' || label, max(abs(listed - packed)), 0.0),
+  assert_eq('optimizer spec rows: ' || label, count(*), 5)
+FROM (
+  SELECT 'max_sharpe' AS label, l.weight AS listed, s.weight AS packed
+  FROM fin_portfolio_optimize(spec_mu(), spec_cov(), 'max_sharpe', 0.02, true, NULL, 0.25) l
+  JOIN fin_portfolio_optimize(spec_mu(), spec_cov(), fin_optimizer_spec('max_sharpe', 0.02, max_weight := 0.25)) s USING (asset_idx)
+  UNION ALL
+  SELECT 'default objective', l.weight, s.weight
+  FROM fin_portfolio_optimize(spec_mu(), spec_cov(), 'max_sharpe') l
+  JOIN fin_portfolio_optimize(spec_mu(), spec_cov(), spec := fin_optimizer_spec()) s USING (asset_idx)
+  UNION ALL
+  SELECT 'target_vol', l.weight, s.weight
+  FROM fin_portfolio_optimize(spec_mu(), spec_cov(), 'target_vol', 0.0, true, 0.05, 0.5, NULL, 0.15) l
+  JOIN fin_portfolio_optimize(spec_mu(), spec_cov(),
+    fin_optimizer_spec('target_vol', min_weight := 0.05, max_weight := 0.5, target_vol := 0.15)) s USING (asset_idx)
+  UNION ALL
+  SELECT 'target_return', l.weight, s.weight
+  FROM fin_portfolio_optimize(spec_mu(), spec_cov(), 'target_return', 0.0, false, -0.2, NULL, 0.11) l
+  JOIN fin_portfolio_optimize(spec_mu(), spec_cov(),
+    fin_optimizer_spec('target_return', long_only := false, min_weight := -0.2, target_return := 0.11)) s USING (asset_idx)
+  UNION ALL
+  SELECT 'mean_variance', l.weight, s.weight
+  FROM fin_portfolio_optimize(spec_mu(), spec_cov(), 'max_utility', 0.0, true, NULL, 0.6, NULL, NULL, 3.0) l
+  JOIN fin_portfolio_optimize(spec_mu(), spec_cov(),
+    fin_optimizer_spec('mean_variance', max_weight := 0.6, risk_aversion := 3)) s USING (asset_idx)
+  UNION ALL
+  SELECT 'struct literal', l.weight, s.weight
+  FROM fin_portfolio_optimize(spec_mu(), spec_cov(), max_weight := 0.5) l
+  JOIN fin_portfolio_optimize(spec_mu(), spec_cov(), {'MAX_WEIGHT': 0.5}) s USING (asset_idx)
+)
+GROUP BY label;
+
+-- The default bounds of a spec do not block short positions: Sigma^-1 1 = (4/3, -1/3).
+SELECT assert_near('optimizer spec shorts', max(weight) FILTER (WHERE asset_idx = 1), -1.0 / 3, 1e-12)
+FROM fin_portfolio_optimize([0.1, 0.2], [[0.04, 0.05], [0.05, 0.09]], fin_optimizer_spec('min_variance', long_only := false));
+
+SELECT assert_near('optimizer null objective is the default', max(weight) FILTER (WHERE asset_idx = 0), 8.0 / 11, 1e-12)
+FROM fin_portfolio_optimize([0.1, 0.2], [[0.04, 0.01], [0.01, 0.09]], NULL);
+
+SELECT assert_near('optimizer risk parity', max(weight) FILTER (WHERE asset_idx = 0), 0.6, 1e-9)
+FROM fin_portfolio_optimize([0.1, 0.2], [[0.04, 0.0], [0.0, 0.09]], 'risk_parity');
+
+SELECT assert_near('optimizer risk parity spec', max(abs(weight - fin_risk_parity_weights(spec_cov())[asset_idx + 1])), 0.0, 1e-15)
+FROM fin_portfolio_optimize(spec_mu(), spec_cov(), fin_optimizer_spec('risk_parity'));
+
+SET VARIABLE optimizer_mandate = fin_optimizer_spec('max_sharpe', max_weight := 0.3);
+SELECT assert_eq('optimizer table spec', max(abs(l.weight - s.weight)), 0.0), assert_eq('optimizer table spec rows', count(*), 4),
+  assert_eq('optimizer table spec cap', max(s.weight), 0.3)
+FROM fin_portfolio_optimize_table('(SELECT i // 4 AS d, i % 4 AS a, x / 10 + 0.01 * (i % 4) AS r FROM gold_stats)',
+  'a', 'd', 'r', 'max_sharpe', max_weight := 0.3) l
+JOIN fin_portfolio_optimize_table('(SELECT i // 4 AS d, i % 4 AS a, x / 10 + 0.01 * (i % 4) AS r FROM gold_stats)',
+  'a', 'd', 'r', getvariable('optimizer_mandate')) s USING (asset_idx);

@@ -224,6 +224,19 @@ SELECT *
 FROM fin_efficient_frontier([0.08, 0.12], [[0.04, 0.01], [0.01, 0.09]], 5);
 ```
 
+Define a mandate once with `fin_optimizer_spec` and reuse it for every portfolio:
+
+```sql
+SET VARIABLE mandate = fin_optimizer_spec('max_sharpe', risk_free := 0.02, max_weight := 0.4);
+
+SELECT *
+FROM fin_portfolio_optimize(
+  [0.08, 0.12, 0.10],
+  [[0.04, 0.006, 0.01], [0.006, 0.09, 0.02], [0.01, 0.02, 0.0625]],
+  getvariable('mandate')
+);
+```
+
 When portfolio inputs already live in tables, keep them table-shaped:
 
 ```sql
