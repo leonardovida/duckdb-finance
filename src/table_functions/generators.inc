@@ -252,7 +252,7 @@ static unique_ptr<FunctionData> PortfolioOptimizeBind(ClientContext &, TableFunc
 	auto mu = ReadDoubleListValue(RequireArgument(input, 0, function_name, "mu"), function_name, "mu");
 	auto cov = ReadDoubleMatrixValue(RequireArgument(input, 1, function_name, "cov"), function_name, "cov");
 	ValidateCovarianceShape(cov, mu.size(), function_name);
-	auto config = ReadPortfolioQPConfig(input.inputs, 2, function_name);
+	auto config = ReadPortfolioQPConfig(ReadPortfolioSettings(input, 2, function_name), 0, function_name);
 	return make_uniq<PortfolioOptimizeBindData>(PortfolioOptimizeSolve(mu, cov, config, function_name));
 }
 

@@ -37,14 +37,23 @@ void RegisterFinanceTableFunctions(ExtensionLoader &loader) {
 
 	// Portfolios
 	const vector<LogicalType> optimizer_settings = {varchar, number, boolean, number, number, number, number, number};
-	auto with_optimizer_settings = [&](vector<LogicalType> arguments) {
-		arguments.insert(arguments.end(), optimizer_settings.begin(), optimizer_settings.end());
-		return arguments;
-	};
-	register_table("fin_portfolio_optimize", with_optimizer_settings({numbers, matrix}), PortfolioOptimizeFunction,
-	               PortfolioOptimizeBind);
-	RegisterBindReplace(loader, "fin_portfolio_optimize_table", with_optimizer_settings(varchar_columns(4)),
-	                    PortfolioOptimizeTableBindReplace);
+	// The spec parameter is ANY: ReadPortfolioSettings matches the struct fields by name.
+	const vector<LogicalType> optimizer_spec = {FinanceLogicalType(LogicalTypeId::ANY)};
+	TableFunctionSet optimize(FinanceFunctionName("fin_portfolio_optimize"));
+	TableFunctionSet optimize_table(FinanceFunctionName("fin_portfolio_optimize_table"));
+	for (auto &settings : {optimizer_settings, optimizer_spec}) {
+		vector<LogicalType> arguments = {numbers, matrix};
+		arguments.insert(arguments.end(), settings.begin(), settings.end());
+		optimize.AddFunction(
+		    TableFunction(optimize.name, arguments, PortfolioOptimizeFunction, PortfolioOptimizeBind, RowsInit));
+		auto table_arguments = varchar_columns(4);
+		table_arguments.insert(table_arguments.end(), settings.begin(), settings.end());
+		TableFunction table_function(optimize_table.name, table_arguments, nullptr, nullptr);
+		table_function.bind_replace = PortfolioOptimizeTableBindReplace;
+		optimize_table.AddFunction(std::move(table_function));
+	}
+	FinanceRegisterFunction(loader, std::move(optimize));
+	FinanceRegisterFunction(loader, std::move(optimize_table));
 	register_table("fin_hrp_weights", {matrix, varchars, varchar}, HRPWeightsFunction, HRPWeightsBind);
 	register_table("fin_efficient_frontier", {numbers, matrix, bigint, boolean}, EfficientFrontierFunction,
 	               EfficientFrontierBind, FrontierInit);

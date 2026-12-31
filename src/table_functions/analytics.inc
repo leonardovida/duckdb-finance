@@ -5,13 +5,12 @@ static unique_ptr<TableRef> PortfolioOptimizeTableBindReplace(ClientContext &con
 	auto date = SqlColumnArg(input, 2, function_name, "date_col");
 	auto ret = SqlColumnArg(input, 3, function_name, "return_col");
 	// Validate constant optimizer parameters at bind time (the solve itself runs on the data).
-	ValidatePortfolioQPConfig(ReadPortfolioQPConfig(input.inputs, 4, function_name), function_name);
-	static const char *const TYPES[] = {"VARCHAR", "DOUBLE", "BOOLEAN", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE", "DOUBLE"};
+	const auto settings = ReadPortfolioSettings(input, 4, function_name);
+	ValidatePortfolioQPConfig(ReadPortfolioQPConfig(settings, 0, function_name), function_name);
 	string params;
-	for (idx_t i = 0; i < 8; i++) {
-		auto index = 4 + i;
-		auto literal = index < input.inputs.size() ? SqlLiteral(input.inputs[index]) : string("NULL");
-		params += ", CAST(" + literal + " AS " + TYPES[i] + ")";
+	for (idx_t i = 0; i < PORTFOLIO_SETTING_COUNT; i++) {
+		params += ", CAST(" + SqlLiteral(settings[i]) + " AS " +
+		          FinanceLogicalType(PORTFOLIO_SETTINGS[i].type).ToString() + ")";
 	}
 	// Sample mean returns and the pairwise-complete sample covariance per asset,
 	// in fin_cov_matrix label order, feed the shared bounded QP optimizer.

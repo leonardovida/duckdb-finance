@@ -2,6 +2,62 @@
 
 using FinanceMatrix = vector<vector<double>>;
 
+// Optimizer settings in the order of ReadPortfolioQPConfig, with the field names of fin_optimizer_spec.
+struct PortfolioSetting {
+	const char *name;
+	LogicalTypeId type;
+};
+
+static constexpr PortfolioSetting PORTFOLIO_SETTINGS[] = {
+    {"objective", LogicalTypeId::VARCHAR},     {"risk_free", LogicalTypeId::DOUBLE},
+    {"long_only", LogicalTypeId::BOOLEAN},     {"min_weight", LogicalTypeId::DOUBLE},
+    {"max_weight", LogicalTypeId::DOUBLE},     {"target_return", LogicalTypeId::DOUBLE},
+    {"target_vol", LogicalTypeId::DOUBLE},     {"risk_aversion", LogicalTypeId::DOUBLE}};
+static constexpr idx_t PORTFOLIO_SETTING_COUNT = sizeof(PORTFOLIO_SETTINGS) / sizeof(PORTFOLIO_SETTINGS[0]);
+
+// Reads the settings after the `first` leading arguments, listed one by one or packed in a spec struct.
+// Settings that were not given are NULL.
+static vector<Value> ReadPortfolioSettings(const TableFunctionBindInput &input, idx_t first,
+                                           const string &function_name) {
+	vector<Value> settings(PORTFOLIO_SETTING_COUNT);
+	auto set = [&](idx_t index, const Value &value) {
+		auto &setting = PORTFOLIO_SETTINGS[index];
+		string error;
+		auto converted = value.DefaultTryCastAs(FinanceLogicalType(setting.type), &error);
+		if (!converted) {
+			throw InvalidInputException("%s: invalid %s: %s", function_name, setting.name, error);
+		}
+		settings[index] = *converted;
+	};
+	auto &inputs = input.inputs;
+	if (inputs.size() <= first || inputs[first].type().id() != LogicalTypeId::STRUCT) {
+		for (idx_t i = first; i < inputs.size(); i++) {
+			set(i - first, inputs[i]);
+		}
+		return settings;
+	}
+	auto &spec = inputs[first];
+	if (spec.IsNull()) {
+		throw BinderException("%s: spec cannot be NULL", function_name);
+	}
+	auto &fields = StructType::GetChildTypes(spec.type());
+	auto &values = StructValue::GetChildren(spec);
+	for (idx_t i = 0; i < fields.size(); i++) {
+		auto &name = fields[i].first.GetIdentifierName();
+		idx_t index = 0;
+		while (index < PORTFOLIO_SETTING_COUNT && !StringUtil::CIEquals(name, PORTFOLIO_SETTINGS[index].name)) {
+			index++;
+		}
+		if (index == PORTFOLIO_SETTING_COUNT) {
+			throw InvalidInputException("%s: unknown spec field '%s' (expected objective, risk_free, long_only, "
+			                            "min_weight, max_weight, target_return, target_vol, or risk_aversion)",
+			                            function_name, name);
+		}
+		set(index, values[i]);
+	}
+	return settings;
+}
+
 static void ValidateSymmetric(const FinanceMatrix &cov, const string &function_name) {
 	for (idx_t i = 0; i < cov.size(); i++) {
 		for (idx_t j = 0; j < i; j++) {
